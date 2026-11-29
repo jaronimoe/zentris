@@ -15,6 +15,8 @@ else()
 endif()
 option(ZENTRIS_BUILD_SIM "Build the SDL3 desktop simulator" ${zentris_native})
 option(ZENTRIS_BUILD_TOOLS "Build tests and the screenshot tool" ${zentris_native})
+# Set by cmake/miyoomini.cmake, the cross-compiling toolchain file.
+option(ZENTRIS_BUILD_MIYOO "Build the Miyoo Mini (Onion OS) app" OFF)
 
 # Hardware-independent game core, shared by the simulator, the browser and the device.
 add_library(zentris_core STATIC
@@ -40,10 +42,49 @@ add_library(zentris_platform_common STATIC
 target_link_libraries(zentris_platform_common PUBLIC zentris_core)
 target_compile_options(zentris_platform_common PRIVATE -Wall -Wextra -Wpedantic)
 
+if(ZENTRIS_BUILD_SIM OR ZENTRIS_BUILD_TOOLS OR ZENTRIS_BUILD_MIYOO)
+  # Records in a text file (POSIX), for the simulator and the Miyoo Mini.
+  add_library(zentris_file_storage STATIC src/platform/common/file_storage.cpp)
+  target_link_libraries(zentris_file_storage PUBLIC zentris_core)
+  target_compile_options(zentris_file_storage PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(ZENTRIS_BUILD_TOOLS OR ZENTRIS_BUILD_MIYOO)
+  # The Miyoo Mini's button mapping and screen scaling: no Linux headers, tested on the host.
+  add_library(zentris_miyoo_logic STATIC
+    src/platform/miyoo/miyoo_input.cpp
+    src/platform/miyoo/screen_blit.cpp
+  )
+  target_link_libraries(zentris_miyoo_logic PUBLIC zentris_core)
+  target_compile_options(zentris_miyoo_logic PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(ZENTRIS_BUILD_MIYOO)
+  add_executable(zentris_miyoo src/platform/miyoo/main.cpp)
+  target_link_libraries(zentris_miyoo PRIVATE zentris_miyoo_logic zentris_file_storage)
+  target_compile_options(zentris_miyoo PRIVATE -Wall -Wextra)
+  # The device's libstdc++ may be older than the toolchain's; carry our own.
+  target_link_options(zentris_miyoo PRIVATE -static-libstdc++ -static-libgcc)
+  set_target_properties(zentris_miyoo PROPERTIES OUTPUT_NAME zentris)
+
+  # <build>/sdcard/App/Zentris: copy the folder to the SD card's root (App/ merges).
+  set(miyoo_app ${CMAKE_BINARY_DIR}/sdcard/App/Zentris)
+  set(miyoo_pkg ${CMAKE_SOURCE_DIR}/src/platform/miyoo/package)
+  add_custom_target(zentris_miyoo_package ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${miyoo_app}
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:zentris_miyoo> ${miyoo_app}/zentris
+    COMMAND ${CMAKE_STRIP} ${miyoo_app}/zentris
+    COMMAND ${CMAKE_COMMAND} -E copy ${miyoo_pkg}/config.json ${miyoo_pkg}/launch.sh
+            ${miyoo_pkg}/icon.png ${miyoo_app}
+    DEPENDS zentris_miyoo
+    COMMENT "Packaging the Onion app in ${miyoo_app}"
+  )
+endif()
+
 if(ZENTRIS_BUILD_SIM)
   find_package(SDL3 REQUIRED CONFIG)
   add_executable(zentris_sim src/platform/sdl/main.cpp)
-  target_link_libraries(zentris_sim PRIVATE zentris_core SDL3::SDL3)
+  target_link_libraries(zentris_sim PRIVATE zentris_core zentris_file_storage SDL3::SDL3)
   target_compile_options(zentris_sim PRIVATE -Wall -Wextra)
 endif()
 
@@ -78,7 +119,8 @@ if(ZENTRIS_BUILD_TOOLS)
   target_link_libraries(zentris_shot PRIVATE zentris_bot)
 
   add_executable(zentris_platform_tests tests/platform_tests.cpp)
-  target_link_libraries(zentris_platform_tests PRIVATE zentris_bot zentris_platform_common)
+  target_link_libraries(zentris_platform_tests PRIVATE zentris_bot zentris_platform_common
+                        zentris_miyoo_logic zentris_file_storage)
   target_compile_options(zentris_platform_tests PRIVATE -Wall -Wextra)
 
   enable_testing()

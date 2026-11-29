@@ -1,0 +1,6 @@
+{
+    "label": "Zentris",
+    "icon": "icon.png",
+    "launch": "launch.sh",
+    "description": "The oracle hands you the piece you need"
+}

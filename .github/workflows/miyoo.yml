@@ -1,0 +1,50 @@
+# Cross-compiles the Miyoo Mini (Onion OS) app and uploads it as the "Zentris-miyoo"
+# artifact: unzip it onto the SD card's root, so App/Zentris lands next to the other apps.
+name: Miyoo Mini
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # github.com/shauninman/miyoomini-toolchain-buildroot, as union-miyoomini-toolchain uses it.
+  TOOLCHAIN_URL: https://github.com/shauninman/miyoomini-toolchain-buildroot/releases/download/v0.0.3/miyoomini-toolchain.tar.xz
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache the toolchain
+        id: toolchain
+        uses: actions/cache@v4
+        with:
+          path: /opt/miyoomini-toolchain
+          key: miyoomini-toolchain-v0.0.3
+
+      - name: Install the toolchain
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/toolchain.tar.xz" "$TOOLCHAIN_URL"
+          sudo tar -xf "$RUNNER_TEMP/toolchain.tar.xz" -C /opt
+          sudo chown -R "$USER" /opt/miyoomini-toolchain
+
+      - run: cmake -S . -B build-miyoo -DCMAKE_TOOLCHAIN_FILE=cmake/miyoomini.cmake -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build-miyoo -j
+
+      - name: Show what was built
+        run: |
+          file build-miyoo/sdcard/App/Zentris/zentris
+          /opt/miyoomini-toolchain/usr/bin/arm-linux-gnueabihf-readelf -d build-miyoo/sdcard/App/Zentris/zentris | grep NEEDED
+          ls -l build-miyoo/sdcard/App/Zentris
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Zentris-miyoo
+          path: build-miyoo/sdcard

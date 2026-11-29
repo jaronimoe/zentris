@@ -1,11 +1,12 @@
 # Zentris
 
-A Tetris parody for the Raspberry Pico 2 W (320x240 ST7789, analog stick, 6 buttons, touch).
+A Tetris parody for the Raspberry Pico 2 W (320x240 ST7789, analog stick, 6 buttons, touch),
+also on the Miyoo Mini (Onion OS).
 The game always hands you the piece you need to clear lines — it just won't tell you where it goes.
 
 Status: fully playable in the desktop simulator and the browser. The Pico port builds as a
-game on the birch console and waits for its first run on real hardware (see
-[Roadmap](#roadmap)).
+game on the birch console, and the Miyoo Mini port builds as an Onion OS app; both wait for
+their first run on real hardware (see [Roadmap](#roadmap)).
 
 ## Roadmap
 
@@ -19,6 +20,7 @@ game on the birch console and waits for its first run on real hardware (see
 | 4 | Pico 2 W port: a game on the birch console, stick and buttons, records in flash | built — not yet run on hardware |
 | 5 | Touch on the device's menus | planned, part of the Pico port |
 | 6 | Content for the NEXT window (a micro game or animated pixels) | idea pending |
+| 7 | Miyoo Mini port: an Onion OS app, framebuffer + evdev, records in the app folder | built — not yet run on hardware |
 
 ## The oracle
 
@@ -52,8 +54,10 @@ src/platform/sdl/    desktop simulator (SDL3)
 src/platform/web/    browser player: the core as WebAssembly, records in localStorage
 src/platform/common/ hardware-free helpers for the device: controls, dirty-band pushes, records blob
 src/platform/birch/  the game on the birch console (built inside birch's firmware)
+src/platform/miyoo/  the Miyoo Mini app: Linux framebuffer + input, Onion package files
+cmake/               toolchain file for cross-compiling to the Miyoo Mini
 web/                 browser player page: canvas, on-screen buttons, game loop
-tools/               greedy bot + headless screenshot tool
+tools/               greedy bot, headless screenshot tool, Miyoo icon generator
 tests/               core tests, tests of the device helpers
 ```
 
@@ -152,3 +156,42 @@ Each frame only the 8-row bands that changed go to the panel (a full frame takes
 SPI). Records are kept in birch's flash storage; the console's FACTORY RESET clears them.
 Touch isn't used yet (roadmap item 5). Pushes to `main` publish it to GitHub Pages via `.github/workflows/pages.yml`;
 the repo's Pages source must be set to "GitHub Actions".
+
+## On the Miyoo Mini (Onion OS)
+
+The app draws straight into the Linux framebuffer and reads the buttons from
+`/dev/input/event0`, with no SDL and no libraries besides libc. It reads the screen size from
+the driver, so one build fits the v4 (750x560) and the 640x480 models. The 320x240 frame is
+drawn at 2x and centred; on the v4 that leaves black bars of 55 px at the sides and 40 px at
+the top and bottom.
+
+**Install:** `.github/workflows/miyoo.yml` builds it on every push and pull request. Download
+the `Zentris-miyoo` artifact from the run, unzip it and copy its `App` folder onto the SD
+card's root. Zentris then shows up under Apps. Records go to `App/Zentris/zentris_records.txt`
+and each run's log to `App/Zentris/zentris.log`.
+
+**Build locally:** needs the [Miyoo Mini toolchain](https://github.com/shauninman/union-miyoomini-toolchain)
+(Linux, or Docker on a Mac) unpacked to `/opt/miyoomini-toolchain`, or pointed to with
+`MIYOO_TOOLCHAIN`.
+
+```bash
+cmake -S . -B build-miyoo -DCMAKE_TOOLCHAIN_FILE=cmake/miyoomini.cmake -DCMAKE_BUILD_TYPE=Release && cmake --build build-miyoo -j
+```
+
+The app folder ends up in `build-miyoo/sdcard/App/Zentris`.
+
+| Button          | Action                                                     |
+|-----------------|------------------------------------------------------------|
+| D-pad left/right| move (hold to auto-repeat)                                 |
+| D-pad down      | soft drop; next mode on the title                          |
+| D-pad up        | hard drop while playing; previous mode on the title        |
+| A               | rotate clockwise                                           |
+| B, Y            | rotate counter-clockwise                                   |
+| X               | hard drop                                                  |
+| START           | start / pause                                              |
+| SELECT          | pause                                                      |
+| MENU            | tap on its own: back to Onion (MENU combos stay Onion's)   |
+
+When the device sleeps (Onion stops the app while the screen is off), a game in progress
+comes back paused. The Miyoo Mini's panel shows its framebuffer upside down, so the image is
+drawn turned 180°. If it shows upside down anyway, add `--no-rotate` to `launch.sh`.

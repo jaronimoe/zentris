@@ -13,44 +13,9 @@
 #include "core/next_window.h"
 #include "core/oracle_speech.h"
 #include "core/render.h"
-#include "core/storage.h"
+#include "platform/common/file_storage.h"
 
 namespace {
-
-// Keeps the records in ~/.zentris_hiscore, one line per game mode: score lines level streak.
-// Older files with just a score per line still load; the other records start at 0.
-class FileStorage : public zentris::Storage {
- public:
-  FileStorage() {
-    const char* home = std::getenv("HOME");
-    path_ = std::string(home ? home : ".") + "/.zentris_hiscore";
-    std::FILE* f = std::fopen(path_.c_str(), "r");
-    if (!f) return;
-    char line[128];
-    for (int m = 0; m < zentris::kModeCount && std::fgets(line, sizeof(line), f); ++m) {
-      unsigned long v[4] = {};
-      std::sscanf(line, "%lu %lu %lu %lu", &v[0], &v[1], &v[2], &v[3]);
-      records_[m] = {static_cast<uint32_t>(v[0]), static_cast<uint32_t>(v[1]),
-                     static_cast<uint32_t>(v[2]), static_cast<uint32_t>(v[3])};
-    }
-    std::fclose(f);
-  }
-
-  zentris::Records load_records(int mode) override { return records_[mode]; }
-
-  void save_records(int mode, const zentris::Records& records) override {
-    records_[mode] = records;
-    if (std::FILE* f = std::fopen(path_.c_str(), "w")) {
-      for (const zentris::Records& r : records_)
-        std::fprintf(f, "%u %u %u %u\n", r.score, r.lines, r.level, r.streak);
-      std::fclose(f);
-    }
-  }
-
- private:
-  std::string path_;
-  zentris::Records records_[zentris::kModeCount];
-};
 
 struct KeyBinding {
   SDL_Scancode key;
@@ -114,7 +79,9 @@ int main(int argc, char** argv) {
 
   static uint16_t pixels[zentris::kScreenW * zentris::kScreenH];
   zentris::Framebuffer fb{pixels, zentris::kScreenW, zentris::kScreenH};
-  FileStorage storage;
+  // One line per mode: score lines level streak.
+  const char* home = std::getenv("HOME");
+  zentris::FileStorage storage(std::string(home ? home : ".") + "/.zentris_hiscore");
   zentris::Game game(static_cast<uint32_t>(SDL_GetTicksNS()) ^ 0xA5A5A5A5u, &storage);
   zentris::MysteryNextWindow next;
   zentris::OracleSpeech speech;

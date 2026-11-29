@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 #include "bot.h"
 #include "core/game.h"
@@ -12,8 +13,11 @@
 #include "core/oracle_speech.h"
 #include "core/render.h"
 #include "platform/common/dirty_bands.h"
+#include "platform/common/file_storage.h"
 #include "platform/common/pad_input.h"
 #include "platform/common/saved_records.h"
+#include "platform/miyoo/miyoo_input.h"
+#include "platform/miyoo/screen_blit.h"
 
 using namespace zentris;
 
@@ -289,6 +293,202 @@ void test_blob_storage_round_trip() {
   CHECK(fresh.records().score == 0);
 }
 
+// --- Miyoo Mini -------------------------------------------------------------------------
+
+using miyoo::MiyooInput;
+
+uint16_t miyoo_held(int code, GameState state = GameState::Playing) {
+  MiyooInput in;
+  in.key_event(code, miyoo::kPress);
+  return in.frame(state).held;
+}
+
+void test_miyoo_mapping() {
+  CHECK(miyoo_held(miyoo::kKeyLeft) == kLeft);
+  CHECK(miyoo_held(miyoo::kKeyRight) == kRight);
+  CHECK(miyoo_held(miyoo::kKeyDown) == kDown);
+  CHECK(miyoo_held(miyoo::kKeyUp) == kHardDrop);
+  CHECK(miyoo_held(miyoo::kKeyUp, GameState::Title) == kUp);
+  CHECK(miyoo_held(miyoo::kKeySpace) == kRotateCW);        // A
+  CHECK(miyoo_held(miyoo::kKeyLeftCtrl) == kRotateCCW);    // B
+  CHECK(miyoo_held(miyoo::kKeyLeftAlt) == kRotateCCW);     // Y
+  CHECK(miyoo_held(miyoo::kKeyLeftShift) == kHardDrop);    // X
+  CHECK(miyoo_held(miyoo::kKeyEnter) == kStart);
+  CHECK(miyoo_held(miyoo::kKeyRightCtrl) == kPause);       // SELECT
+  CHECK(miyoo_held(miyoo::kKeyE) == 0);                    // L1: unused
+
+  MiyooInput in;
+  in.key_event(miyoo::kKeyLeft, miyoo::kPress);
+  in.key_event(miyoo::kKeySpace, miyoo::kPress);
+  CHECK(in.frame(GameState::Playing).held == (kLeft | kRotateCW));
+  in.key_event(miyoo::kKeyLeft, miyoo::kRepeat);  // the kernel's auto-repeat changes nothing
+  in.key_event(miyoo::kKeySpace, miyoo::kRelease);
+  CHECK(in.frame(GameState::Playing).held == kLeft);
+  in.key_event(miyoo::kKeyLeft, miyoo::kRelease);
+  CHECK(in.frame(GameState::Playing).held == 0);
+}
+
+void test_miyoo_up_keeps_its_role() {
+  // Up held from the title into the game picks modes, it doesn't drop the first piece.
+  MiyooInput in;
+  in.key_event(miyoo::kKeyUp, miyoo::kPress);
+  CHECK(in.frame(GameState::Title).held == kUp);
+  CHECK(in.frame(GameState::Playing).held == kUp);
+  in.key_event(miyoo::kKeyUp, miyoo::kRelease);
+  CHECK(in.frame(GameState::Playing).held == 0);
+  in.key_event(miyoo::kKeyUp, miyoo::kPress);
+  CHECK(in.frame(GameState::Playing).held == kHardDrop);
+  CHECK(in.frame(GameState::GameOver).held == kHardDrop);  // still the same press
+}
+
+void test_miyoo_quick_tap_counts_once() {
+  MiyooInput in;
+  in.key_event(miyoo::kKeySpace, miyoo::kPress);
+  in.key_event(miyoo::kKeySpace, miyoo::kRelease);
+  CHECK(in.frame(GameState::Playing).held == kRotateCW);
+  CHECK(in.frame(GameState::Playing).held == 0);
+}
+
+void test_miyoo_menu_tap_exits_combo_does_not() {
+  MiyooInput tap;
+  tap.key_event(miyoo::kKeyEsc, miyoo::kPress);
+  CHECK(!tap.frame(GameState::Playing).exit);  // exits on release, not press
+  tap.key_event(miyoo::kKeyEsc, miyoo::kRepeat);
+  tap.key_event(miyoo::kKeyEsc, miyoo::kRelease);
+  CHECK(tap.frame(GameState::Playing).exit);
+  CHECK(!tap.frame(GameState::Playing).exit);  // reported once
+
+  constexpr int kVolumeUp = 115;  // MENU + volume: Onion's brightness
+  MiyooInput combo;
+  combo.key_event(miyoo::kKeyEsc, miyoo::kPress);
+  combo.key_event(kVolumeUp, miyoo::kPress);
+  combo.key_event(kVolumeUp, miyoo::kRelease);
+  combo.key_event(miyoo::kKeyEsc, miyoo::kRelease);
+  CHECK(!combo.frame(GameState::Playing).exit);
+
+  MiyooInput stray;  // a release whose press came before the app started
+  stray.key_event(miyoo::kKeyEsc, miyoo::kRelease);
+  stray.key_event(miyoo::kKeyEnter, miyoo::kRelease);
+  const miyoo::InputFrame f = stray.frame(GameState::Title);
+  CHECK(!f.exit && f.held == 0);
+}
+
+// The input drives a whole game: start, pause, play to game over, back to the title.
+void test_miyoo_drives_game() {
+  Game g(5);
+  MiyooInput in;
+  auto press = [&](int code) {
+    in.key_event(code, miyoo::kPress);
+    g.tick(in.frame(g.state()).held);
+    in.key_event(code, miyoo::kRelease);
+    g.tick(in.frame(g.state()).held);
+  };
+  press(miyoo::kKeyDown);  // title: next mode
+  CHECK(g.mode() == GameMode::Rush);
+  press(miyoo::kKeyUp);
+  CHECK(g.mode() == GameMode::Mellow);
+  press(miyoo::kKeyEnter);
+  CHECK(g.state() == GameState::Playing);
+  press(miyoo::kKeyRightCtrl);
+  CHECK(g.state() == GameState::Paused);
+  press(miyoo::kKeyEnter);
+  CHECK(g.state() == GameState::Playing);
+  for (int i = 0; i < 20000 && g.state() == GameState::Playing; ++i) press(miyoo::kKeyUp);
+  CHECK(g.state() == GameState::GameOver);
+  for (int i = 0; i < 2000 && g.state() == GameState::GameOver; ++i) press(miyoo::kKeyEnter);
+  CHECK(g.state() == GameState::Title);
+}
+
+void test_miyoo_placement() {
+  miyoo::Placement p = miyoo::place(750, 560);  // v4
+  CHECK(p.scale == 2 && p.x == 55 && p.y == 40 && p.w == 640 && p.h == 480);
+  p = miyoo::place(640, 480);  // v2, v3, Plus
+  CHECK(p.scale == 2 && p.x == 0 && p.y == 0);
+  p = miyoo::place(320, 240);
+  CHECK(p.scale == 1 && p.x == 0 && p.y == 0);
+  p = miyoo::place(1280, 720);
+  CHECK(p.scale == 3 && p.x == 160 && p.y == 0);
+}
+
+void test_miyoo_pack() {
+  miyoo::PixelFormat argb;  // the default: 32-bit ARGB, opaque
+  CHECK(miyoo::pack(rgb(255, 255, 255), argb) == 0xFFFFFFFFu);
+  CHECK(miyoo::pack(rgb(255, 0, 0), argb) == 0xFFFF0000u);
+  CHECK(miyoo::pack(rgb(0, 255, 0), argb) == 0xFF00FF00u);
+  CHECK(miyoo::pack(rgb(0, 0, 255), argb) == 0xFF0000FFu);
+  CHECK(miyoo::pack(0, argb) == 0xFF000000u);
+
+  miyoo::PixelFormat bgr = argb;  // channels swapped, no alpha
+  bgr.r_off = 0;
+  bgr.b_off = 16;
+  bgr.a_len = 0;
+  CHECK(miyoo::pack(rgb(255, 0, 0), bgr) == 0x000000FFu);
+
+  miyoo::PixelFormat r565{2, 11, 5, 5, 6, 0, 5, 0, 0};
+  const uint16_t c = rgb(200, 100, 50);
+  CHECK(miyoo::pack(c, r565) == c);
+}
+
+// Draws a frame with marked corners into a 750x560 screen whose rows are padded to 752
+// pixels, the right way up and turned around.
+void test_miyoo_draw_frame() {
+  constexpr int kW = 750, kH = 560, kStridePx = 752;
+  constexpr uint32_t kUntouched = 0x12345678u;
+  std::vector<uint32_t> mem(kStridePx * kH, kUntouched);
+  miyoo::ScreenPage page{reinterpret_cast<uint8_t*>(mem.data()), kStridePx * 4, kW, kH,
+                         miyoo::PixelFormat{}, false};
+
+  Framebuffer fb{g_frame, kScreenW, kScreenH};
+  fb.fill_rect(0, 0, kScreenW, kScreenH, rgb(0, 0, 0));
+  fb.set(0, 0, rgb(255, 0, 0));
+  fb.set(kScreenW - 1, kScreenH - 1, rgb(0, 0, 255));
+  const uint32_t red = 0xFFFF0000u, blue = 0xFF0000FFu, black = 0xFF000000u;
+  auto at = [&](int x, int y) { return mem[y * kStridePx + x]; };
+
+  miyoo::draw_frame(fb, page);
+  CHECK(at(55, 40) == red && at(56, 41) == red && at(57, 40) == black);
+  CHECK(at(55 + 639, 40 + 479) == blue && at(55 + 638, 40 + 478) == blue);
+  CHECK(at(54, 40) == kUntouched && at(55, 39) == kUntouched);  // the bars aren't drawn
+  CHECK(at(55 + 640, 40) == kUntouched && at(55, 40 + 480) == kUntouched);
+  CHECK(at(kW, 100) == kUntouched);  // nor the row padding
+
+  std::fill(mem.begin(), mem.end(), kUntouched);
+  page.rotate180 = true;
+  miyoo::draw_frame(fb, page);
+  CHECK(at(kW - 1 - 55, kH - 1 - 40) == red && at(kW - 1 - 56, kH - 1 - 41) == red);
+  CHECK(at(kW - 1 - 694, kH - 1 - 519) == blue);
+  CHECK(at(kW - 1 - 54, kH - 1 - 40) == kUntouched);
+  CHECK(at(kW, 100) == kUntouched);
+
+  miyoo::clear_page(page);
+  CHECK(at(0, 0) == black && at(kW - 1, kH - 1) == black && at(kW, 0) == kUntouched);
+}
+
+void test_file_storage_round_trip() {
+  const char* path = "zentris_test_records.txt";
+  std::remove(path);
+  {
+    FileStorage fresh(path);
+    CHECK(fresh.load_records(0).score == 0);
+    fresh.save_records(1, Records{1200, 30, 3, 17});
+    fresh.save_records(2, Records{5, 6, 7, 8});
+  }
+  FileStorage again(path);
+  const Records r = again.load_records(1);
+  CHECK(r.score == 1200 && r.lines == 30 && r.level == 3 && r.streak == 17);
+  CHECK(again.load_records(2).streak == 8 && again.load_records(0).score == 0);
+  CHECK(again.load_records(kModeCount).score == 0);
+
+  // An old file with only a score per line still loads.
+  if (std::FILE* f = std::fopen(path, "w")) {
+    std::fputs("900\n", f);
+    std::fclose(f);
+  }
+  FileStorage old(path);
+  CHECK(old.load_records(0).score == 900 && old.load_records(0).lines == 0);
+  std::remove(path);
+}
+
 }  // namespace
 
 int main() {
@@ -303,6 +503,15 @@ int main() {
   test_launch_press_is_ignored();
   test_pad_drives_game();
   test_blob_storage_round_trip();
+  test_miyoo_mapping();
+  test_miyoo_up_keeps_its_role();
+  test_miyoo_quick_tap_counts_once();
+  test_miyoo_menu_tap_exits_combo_does_not();
+  test_miyoo_drives_game();
+  test_miyoo_placement();
+  test_miyoo_pack();
+  test_miyoo_draw_frame();
+  test_file_storage_round_trip();
   if (g_failures == 0) std::printf("all tests passed\n");
   return g_failures == 0 ? 0 : 1;
 }
