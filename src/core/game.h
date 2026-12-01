@@ -43,6 +43,19 @@ enum class GameEvent : uint8_t {
   GameOver,
 };
 
+// What the last tick should sound like, as bits. Unlike GameEvent there can be several per
+// tick, and every hole counts (not only the ones that break a multiplier).
+enum SoundFlag : uint16_t {
+  kSoundMove = 1 << 0,
+  kSoundRotate = 1 << 1,
+  kSoundLock = 1 << 2,           // the piece landed by gravity or soft drop
+  kSoundHardDrop = 1 << 3,
+  kSoundClear = 1 << 4,          // clear_count() rows are going
+  kSoundGap = 1 << 5,            // the piece left a new hole
+  kSoundStreakBroken = 1 << 6,   // ... and that broke a streak with a multiplier
+  kSoundSelect = 1 << 7,         // the title's mode changed
+};
+
 struct ActivePiece {
   PieceType type;
   int rot, x, y;
@@ -106,6 +119,9 @@ class Game {
   GameEvent last_event() const { return last_event_; }
   uint32_t event_count() const { return event_count_; }
 
+  // SoundFlag bits for the last tick only.
+  uint16_t sounds() const { return sounds_; }
+
   // Replaces the board contents. For tests and debug tools.
   void load_board(const Board& board) { board_ = board; }
 
@@ -168,6 +184,7 @@ class Game {
 
   GameEvent last_event_ = GameEvent::None;
   uint32_t event_count_ = 0;
+  uint16_t sounds_ = 0;
 };
 
 }  // namespace zentris

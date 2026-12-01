@@ -42,6 +42,25 @@ add_library(zentris_platform_common STATIC
 target_link_libraries(zentris_platform_common PUBLIC zentris_core)
 target_compile_options(zentris_platform_common PRIVATE -Wall -Wextra -Wpedantic)
 
+if(ZENTRIS_BUILD_SIM OR ZENTRIS_BUILD_TOOLS OR ZENTRIS_BUILD_MIYOO OR EMSCRIPTEN)
+  # A small chip-style synthesizer. Generic: it knows nothing about the game.
+  add_library(zentris_audio STATIC
+    src/audio/notes.cpp
+    src/audio/synth.cpp
+  )
+  target_include_directories(zentris_audio PUBLIC src)
+  target_compile_options(zentris_audio PRIVATE -Wall -Wextra -Wpedantic)
+
+  # The game's adaptive soundtrack and sound effects, on top of the synthesizer, and what
+  # in the game triggers them.
+  add_library(zentris_soundtrack STATIC
+    src/core/game_sound.cpp
+    src/core/soundtrack.cpp
+  )
+  target_link_libraries(zentris_soundtrack PUBLIC zentris_audio zentris_core)
+  target_compile_options(zentris_soundtrack PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 if(ZENTRIS_BUILD_SIM OR ZENTRIS_BUILD_TOOLS OR ZENTRIS_BUILD_MIYOO)
   # Records in a text file (POSIX), for the simulator and the Miyoo Mini.
   add_library(zentris_file_storage STATIC src/platform/common/file_storage.cpp)
@@ -84,7 +103,7 @@ endif()
 if(ZENTRIS_BUILD_SIM)
   find_package(SDL3 REQUIRED CONFIG)
   add_executable(zentris_sim src/platform/sdl/main.cpp)
-  target_link_libraries(zentris_sim PRIVATE zentris_core zentris_file_storage SDL3::SDL3)
+  target_link_libraries(zentris_sim PRIVATE zentris_soundtrack zentris_file_storage SDL3::SDL3)
   target_compile_options(zentris_sim PRIVATE -Wall -Wextra)
 endif()
 
@@ -123,7 +142,16 @@ if(ZENTRIS_BUILD_TOOLS)
                         zentris_miyoo_logic zentris_file_storage)
   target_compile_options(zentris_platform_tests PRIVATE -Wall -Wextra)
 
+  add_executable(zentris_audio_tool tools/render_audio.cpp)
+  target_link_libraries(zentris_audio_tool PRIVATE zentris_soundtrack)
+  set_target_properties(zentris_audio_tool PROPERTIES OUTPUT_NAME zentris_audio)
+
+  add_executable(zentris_audio_tests tests/audio_tests.cpp)
+  target_link_libraries(zentris_audio_tests PRIVATE zentris_soundtrack zentris_bot)
+  target_compile_options(zentris_audio_tests PRIVATE -Wall -Wextra)
+
   enable_testing()
   add_test(NAME core_tests COMMAND zentris_tests)
   add_test(NAME platform_tests COMMAND zentris_platform_tests)
+  add_test(NAME audio_tests COMMAND zentris_audio_tests)
 endif()

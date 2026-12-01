@@ -24,7 +24,7 @@ gets no new features; tag `birch-final` marks its last maintained version.
 | 5 | Touch on the device's menus | dropped with the birch port |
 | 6 | Content for the NEXT window (a micro game or animated pixels) | idea pending |
 | 7 | Miyoo Mini port: an Onion OS app, framebuffer + evdev, records in the app folder | built — not yet run on hardware |
-| 8 | 8-bit sound effects and adaptive chiptune music (10 stages that build with the level) | planned |
+| 8 | 8-bit sound effects and adaptive chiptune music (10 stages that build with the level) | in the simulator; browser and Miyoo next |
 
 ## The oracle
 
@@ -70,6 +70,9 @@ src/core/            hardware-independent C++17 game core (shared by every build
   oracle_lines.cpp   the oracle's lines (edit freely; tests check they fit the bubble)
   storage.h          high-score persistence interface (file in the simulator)
   next_window.*      pluggable content for the NEXT box (placeholder: "?")
+  soundtrack.*       adaptive chiptune music (10 stages) and sound effects
+  game_sound.*       turns what happens in the game into music and sound effects
+src/audio/           small chip synthesizer (pulse, triangle, noise voices); knows nothing about the game
 src/platform/sdl/    desktop simulator (SDL3)
 src/platform/web/    browser player: the core as WebAssembly, records in localStorage
 src/platform/common/ hardware-free helpers: the records file (Miyoo), the birch port's controls, dirty bands, records blob
@@ -77,8 +80,8 @@ src/platform/miyoo/  the Miyoo Mini app: Linux framebuffer + input, Onion packag
 src/platform/birch/  the game on the birch console (frozen; built inside birch's firmware)
 cmake/               toolchain file for cross-compiling to the Miyoo Mini
 web/                 browser player page: canvas, on-screen buttons, game loop
-tools/               greedy bot, headless screenshot tool, Miyoo icon generator
-tests/               core tests, tests of the device helpers
+tools/               greedy bot, headless screenshot tool, soundtrack-to-WAV renderer, Miyoo icon generator
+tests/               core tests, tests of the device helpers, audio tests
 ```
 
 ## Build and run
@@ -101,6 +104,13 @@ ctest --test-dir build --output-on-failure
 mkdir -p shots && ./build/zentris_shot shots
 ```
 
+The soundtrack renders to WAV files (each stage's loop, a journey through all 10 stages,
+clears, gaps, game over and the control sounds):
+
+```bash
+./build/zentris_audio sounds
+```
+
 ## Simulator controls
 
 | Keyboard         | Miyoo Mini       | Action                       |
@@ -113,6 +123,7 @@ mkdir -p shots && ./build/zentris_shot shots
 | Enter            | START            | start / pause                |
 | P                | SELECT           | pause                        |
 | H                | —                | toggle oracle target (debug) |
+| M                | —                | mute / unmute                |
 | Esc              | —                | quit simulator               |
 
 `--scale N` sets the window scale (default 3).
@@ -136,6 +147,10 @@ mkdir -p shots && ./build/zentris_shot shots
   still load).
 - 0.5 s lock delay, resets on move/rotate (max 15 per new lowest row).
 - No next-piece preview: in Zentris the next piece depends on where you put this one.
+- Sound: the title is quiet apart from a blip when the mode changes. The music starts with
+  the game at stage 1 and moves up a stage per level until the climax at level 9; stage
+  changes wait for the next bar. Clears give it a lift (a 4-line clear plays a bar of the
+  next stage), a new hole a short lo-fi glitch, pause muffles it and game over winds it down.
 
 ## Web player
 

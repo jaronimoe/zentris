@@ -87,6 +87,7 @@ void Game::tick(uint16_t held) {
   const uint16_t pressed = held & ~prev_held_;
   prev_held_ = held;
   ++frame_;
+  sounds_ = 0;
 
   switch (state_) {
     case GameState::Title:
@@ -95,6 +96,7 @@ void Game::tick(uint16_t held) {
         int slot = 0;
         while (title_mode(slot) != mode_) ++slot;
         mode_ = title_mode(slot + ((pressed & kUp) ? -1 : 1));  // wraps around
+        sounds_ |= kSoundSelect;
       }
       if (pressed & kStart) start();
       break;
@@ -195,9 +197,12 @@ void Game::lock_piece() {
     return;
   }
 
+  if (!(sounds_ & kSoundHardDrop)) sounds_ |= kSoundLock;
   const int prev_streak = streak_;
   if (landed.new_holes > 0) {
     streak_ = 0;
+    sounds_ |= kSoundGap;
+    if (streak_multiplier(prev_streak) > 1) sounds_ |= kSoundStreakBroken;
   } else if (++streak_ > best_streak_) {
     best_streak_ = streak_;
   }
@@ -211,6 +216,7 @@ void Game::lock_piece() {
     lines_ += clear_count_;
     level_ = lines_ / lines_per_level(mode_);
     phase_ = Phase::LineClear;
+    sounds_ |= kSoundClear;
   } else {
     phase_ = Phase::Entry;
   }
@@ -266,12 +272,17 @@ void Game::tick_playing(uint16_t held, uint16_t pressed) {
 }
 
 void Game::tick_falling(uint16_t held, uint16_t pressed) {
-  if (const int dir = das_step(held))
-    if (try_move(dir, 0)) after_move();
+  if (const int dir = das_step(held)) {
+    if (try_move(dir, 0)) {
+      after_move();
+      sounds_ |= kSoundMove;
+    }
+  }
   if (pressed & kRotateCW) try_rotate(1);
   if (pressed & kRotateCCW) try_rotate(-1);
 
   if (pressed & kHardDrop) {
+    sounds_ |= kSoundHardDrop;
     uint32_t dist = 0;
     while (try_move(0, 1)) ++dist;
     score_ += 2 * dist;
@@ -342,6 +353,7 @@ void Game::try_rotate(int dir) {
       piece_.x += k.dx;
       piece_.y += k.dy;
       after_move();
+      sounds_ |= kSoundRotate;
       return;
     }
   }

@@ -1,5 +1,5 @@
-// Desktop simulator: runs the game core in an SDL window that stands in for the
-// Pico's 320x240 ST7789 panel. The keyboard stands in for the stick and buttons.
+// Desktop simulator: runs the game core in a 320x240 SDL window, with the keyboard for the
+// buttons and the soundtrack on the default audio device.
 
 #include <SDL3/SDL.h>
 
@@ -9,10 +9,12 @@
 #include <string>
 
 #include "core/game.h"
+#include "core/game_sound.h"
 #include "core/gfx.h"
 #include "core/next_window.h"
 #include "core/oracle_speech.h"
 #include "core/render.h"
+#include "core/soundtrack.h"
 #include "platform/common/file_storage.h"
 
 namespace {
@@ -23,7 +25,7 @@ struct KeyBinding {
 };
 
 // Stick: arrows / WASD. Stick click: Space. Buttons: Z/J, X/K, Enter, P.
-// Simulator only: H toggles the oracle's target outline, Esc quits.
+// Simulator only: H toggles the oracle's target outline, M mutes, Esc quits.
 constexpr KeyBinding kBindings[] = {
     {SDL_SCANCODE_LEFT, zentris::kLeft},       {SDL_SCANCODE_A, zentris::kLeft},
     {SDL_SCANCODE_RIGHT, zentris::kRight},     {SDL_SCANCODE_D, zentris::kRight},
@@ -53,12 +55,27 @@ int parse_scale(int argc, char** argv) {
   return 3;
 }
 
+// The main loop keeps this much audio queued (about 4 frames at 60 Hz): enough to ride out a
+// late frame, short enough that the sound effects still feel immediate.
+constexpr int kAudioQueueSamples = zentris::Soundtrack::kSampleRate * 70 / 1000;
+
+void feed_audio(SDL_AudioStream* stream, zentris::Soundtrack& music) {
+  if (!stream) return;
+  static int16_t chunk[256];
+  int queued = SDL_GetAudioStreamQueued(stream) / static_cast<int>(sizeof(int16_t));
+  while (queued < kAudioQueueSamples) {
+    music.render(chunk, 256);
+    SDL_PutAudioStreamData(stream, chunk, sizeof chunk);
+    queued += 256;
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   const int scale = parse_scale(argc, argv);
 
-  if (!SDL_Init(SDL_INIT_VIDEO)) {
+  if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
     std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
     return 1;
   }
@@ -87,6 +104,19 @@ int main(int argc, char** argv) {
   zentris::OracleSpeech speech;
   zentris::RenderOptions options;
 
+  // Audio is pushed from this loop (no audio thread, so no locking). Without a device the
+  // game runs silent.
+  zentris::Soundtrack music;
+  zentris::GameSound sound(music);
+  const SDL_AudioSpec audio_spec{SDL_AUDIO_S16, 1, zentris::Soundtrack::kSampleRate};
+  SDL_AudioStream* audio =
+      SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &audio_spec, nullptr, nullptr);
+  if (audio)
+    SDL_ResumeAudioStreamDevice(audio);
+  else
+    std::fprintf(stderr, "No audio: %s\n", SDL_GetError());
+  bool muted = false;
+
   constexpr uint64_t kStepNs = 1000000000ull / zentris::kTicksPerSecond;
   uint64_t last = SDL_GetTicksNS();
   uint64_t accumulator = 0;
@@ -101,6 +131,11 @@ int main(int argc, char** argv) {
       if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_H &&
           !event.key.repeat)
         options.show_oracle_target = !options.show_oracle_target;
+      if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_M &&
+          !event.key.repeat) {
+        muted = !muted;
+        music.set_volume(muted ? 0.0f : 1.0f);
+      }
     }
 
     const uint64_t now = SDL_GetTicksNS();
@@ -111,8 +146,10 @@ int main(int argc, char** argv) {
       game.tick(read_input());
       next.tick();
       speech.tick(game);
+      sound.update(game);
       accumulator -= kStepNs;
     }
+    feed_audio(audio, music);
 
     zentris::render(game, next, speech, fb, options);
     SDL_UpdateTexture(texture, nullptr, pixels, zentris::kScreenW * sizeof(uint16_t));
@@ -122,6 +159,7 @@ int main(int argc, char** argv) {
     SDL_RenderPresent(renderer);
   }
 
+  if (audio) SDL_DestroyAudioStream(audio);
   SDL_DestroyTexture(texture);
   SDL_DestroyRenderer(renderer);
   SDL_DestroyWindow(window);
