@@ -57,7 +57,7 @@ void OracleSpeech::tick(const Game& game) {
   seen_events_ = game.event_count();
 
   const GameEvent event = game.last_event();
-  const LineSet set = oracle_lines(event);
+  const LineSet set = oracle_lines(event, game.mode());
   if (set.count == 0 || (line_ && priority(event) < priority_)) return;
 
   rng_ ^= rng_ << 13;

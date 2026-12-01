@@ -57,6 +57,49 @@ constexpr const char* kGameOverLines[] = {
     "REST NOW.",
 };
 
+// NO MERCY: the oracle deals the worst piece it can, and enjoys it.
+constexpr const char* kSpiteStartLines[] = {
+    "NO MERCY.",
+    "YOU WILL NOT LIKE THIS.",
+    "I KNOW WHAT YOU NEED. NO.",
+    "LET US BEGIN, MORTAL.",
+};
+
+constexpr const char* kSpiteAsForeseenLines[] = {
+    "FINE. TAKE IT.",
+    "YOU FOUND THE ONLY WAY.",
+    "LUCKY.",
+    "HMPF.",
+};
+
+constexpr const char* kSpiteBoldLines[] = {
+    "WHAT?!",
+    "HOW? HOW?!",
+    "THAT WAS NOT ALLOWED.",
+    "I DID NOT SEE THAT.",
+};
+
+constexpr const char* kSpiteStreakBrokenLines[] = {
+    "A HOLE. GOOD.",
+    "THERE IT IS.",
+    "DIG DEEPER.",
+    "AS I PLANNED.",
+};
+
+constexpr const char* kSpiteFourLineClearLines[] = {
+    "FOUR?! WHO LET THAT HAPPEN?",
+    "I WILL NOT FORGET THIS.",
+    "A FLUKE.",
+};
+
+constexpr const char* kSpiteGameOverLines[] = {
+    "AS I INTENDED.",
+    "THE STACK WINS. I WIN.",
+    "AGAIN? I INSIST.",
+    "MERCY? NO.",
+    "EVIL? YES.",
+};
+
 template <int N>
 constexpr LineSet set_of(const char* const (&lines)[N]) {
   return {lines, N};
@@ -64,7 +107,18 @@ constexpr LineSet set_of(const char* const (&lines)[N]) {
 
 }  // namespace
 
-LineSet oracle_lines(GameEvent event) {
+LineSet oracle_lines(GameEvent event, GameMode mode) {
+  if (mode == GameMode::NoMercy) {
+    switch (event) {
+      case GameEvent::Start: return set_of(kSpiteStartLines);
+      case GameEvent::AsForeseen: return set_of(kSpiteAsForeseenLines);
+      case GameEvent::Bold: return set_of(kSpiteBoldLines);
+      case GameEvent::StreakBroken: return set_of(kSpiteStreakBrokenLines);
+      case GameEvent::FourLines: return set_of(kSpiteFourLineClearLines);
+      case GameEvent::GameOver: return set_of(kSpiteGameOverLines);
+      default: break;  // level ups sound the same
+    }
+  }
   switch (event) {
     case GameEvent::Start: return set_of(kStartLines);
     case GameEvent::AsForeseen: return set_of(kAsForeseenLines);

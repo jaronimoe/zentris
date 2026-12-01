@@ -124,6 +124,87 @@ OracleChoice choose_piece(const Board& board, uint32_t random_bits) {
 
 }  // namespace zentris
 
+// --- NO MERCY mode ---
+
+namespace zentris {
+namespace {
+
+// Every position a piece can be in while it fits the board: x from -2 (a standing I's
+// column is 2 cells into its box) to the last column, y from -2 (a flat I after a kick up)
+// to the last row.
+constexpr int kXSpan = kBoardW + 2;
+constexpr int kYSpan = kBoardH + 2;
+constexpr int kStates = 4 * kXSpan * kYSpan;
+
+// Breadth-first search buffers. Static rather than on the Pico's small stack.
+uint8_t g_seen[(kStates + 7) / 8];
+uint16_t g_queue[kStates];
+
+int state_index(int rot, int x, int y) { return (rot * kXSpan + x + 2) * kYSpan + y + 2; }
+
+}  // namespace
+
+Placement best_reachable_placement(const Board& board, PieceType type) {
+  Placement best;
+  if (!board.fits(type, 0, kSpawnX, kSpawnY)) return best;
+  const int holes_before = count_holes(board);
+  std::memset(g_seen, 0, sizeof(g_seen));
+  int head = 0;
+  int tail = 0;
+  const auto visit = [&](int rot, int x, int y) {
+    if (!board.fits(type, rot, x, y)) return false;
+    const int index = state_index(rot, x, y);
+    if (g_seen[index >> 3] & (1 << (index & 7))) return true;
+    g_seen[index >> 3] |= static_cast<uint8_t>(1 << (index & 7));
+    g_queue[tail++] = static_cast<uint16_t>(index);
+    return true;
+  };
+  visit(0, kSpawnX, kSpawnY);
+  while (head < tail) {
+    const int index = g_queue[head++];
+    const int y = index % kYSpan - 2;
+    const int x = index / kYSpan % kXSpan - 2;
+    const int rot = index / kYSpan / kXSpan;
+    if (!visit(rot, x, y + 1)) {  // resting on something: it can lock here
+      const Placement p = evaluate_placement(board, type, rot, x, y, holes_before);
+      if (!best.valid() || p.score > best.score) best = p;
+    }
+    visit(rot, x - 1, y);
+    visit(rot, x + 1, y);
+    for (int dir = -1; dir <= 1; dir += 2) {
+      const int to = (rot + dir) & 3;
+      for (int i = 0; i < kick_count(type); ++i) {
+        const Kick k = kick(type, rot, dir, i);
+        if (visit(to, x + k.dx, y + k.dy)) break;  // the game takes the first kick that fits
+      }
+    }
+  }
+  return best;
+}
+
+OracleChoice choose_worst_piece(const Board& board, uint32_t random_bits, int banned_type) {
+  Placement best[kPieceCount];
+  int worst = -1;
+  int second = -1;
+  // Ties go to whichever piece comes first from a random start.
+  const int start = static_cast<int>(random_bits % kPieceCount);
+  for (int i = 0; i < kPieceCount; ++i) {
+    const int t = (start + i) % kPieceCount;
+    if (t == banned_type) continue;
+    best[t] = best_reachable_placement(board, static_cast<PieceType>(t));
+    if (worst < 0 || best[t].score < best[worst].score) {
+      second = worst;
+      worst = t;
+    } else if (second < 0 || best[t].score < best[second].score) {
+      second = t;
+    }
+  }
+  const int pick = second >= 0 && ((random_bits >> 8) & 1) ? second : worst;
+  return {static_cast<PieceType>(pick), best[pick]};
+}
+
+}  // namespace zentris
+
 // --- ZERO EFFORT mode ---
 
 namespace zentris {

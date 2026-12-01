@@ -364,11 +364,13 @@ void test_modes() {
   CHECK(lines_per_level(GameMode::Rush) == 4);
   CHECK(lines_per_level(GameMode::Zenless) == 1);
   CHECK(lines_per_level(GameMode::ZeroEffort) == 10);
+  CHECK(lines_per_level(GameMode::NoMercy) == 10);
 
   // The title lists the easiest first; the enum order only indexes the saved records.
   CHECK(title_mode(0) == GameMode::ZeroEffort);
   CHECK(title_mode(1) == GameMode::Mellow);
   CHECK(title_mode(3) == GameMode::Zenless);
+  CHECK(title_mode(4) == GameMode::NoMercy);
 
   Game g(3);
   CHECK(g.mode() == GameMode::Mellow);
@@ -377,7 +379,12 @@ void test_modes() {
   CHECK(g.mode() == GameMode::ZeroEffort);
   g.tick(kUp);  // wraps around
   g.tick(0);
+  CHECK(g.mode() == GameMode::NoMercy);
+  g.tick(kUp);
+  g.tick(0);
   CHECK(g.mode() == GameMode::Zenless);
+  g.tick(kDown);
+  g.tick(0);
   g.tick(kDown);
   g.tick(0);
   CHECK(g.mode() == GameMode::ZeroEffort);
@@ -477,8 +484,9 @@ void test_oracle_lines_fit() {
                               GameEvent::StreakBroken, GameEvent::LevelUp,    GameEvent::FourLines,
                               GameEvent::GameOver};
   char lines[kSpeechLines][kSpeechChars + 1];
+  for (int voice = 0; voice < 2; ++voice)
   for (GameEvent e : events) {
-    const LineSet set = oracle_lines(e);
+    const LineSet set = oracle_lines(e, voice ? GameMode::NoMercy : GameMode::Mellow);
     CHECK(set.count > 0);
     for (int i = 0; i < set.count; ++i) {
       if (wrap_text(set.lines[i], lines, kSpeechLines) == 0) {
@@ -655,6 +663,125 @@ void test_zero_effort_comes_back() {
   }
 }
 
+// A gap that only a flat I fills, under an overhang: straight drops can't get there, sliding
+// in along the bottom row can.
+void test_reachable_finds_tucks() {
+  const char* rows[] = {"##........", "#.....####"};
+  const Board b = board_from(rows, 2);
+  const Placement straight = best_placement(b, PieceType::I);
+  const Placement tuck = best_reachable_placement(b, PieceType::I);
+  CHECK(tuck.valid());
+  CHECK(tuck.score > straight.score);
+  bool under_overhang = false;
+  for (const Cell& c : piece_cells(PieceType::I, tuck.rot)) {
+    CHECK(tuck.y + c.y == kBoardH - 1);
+    if (tuck.x + c.x == 1) under_overhang = true;
+  }
+  CHECK(under_overhang);
+
+  // A full board still lets nothing spawn.
+  Board full;
+  for (int y = 0; y < kBoardH; ++y)
+    for (int x = 0; x < kBoardW; ++x)
+      if ((x + y) % 3) full.set(x, y, 1);
+  CHECK(!best_reachable_placement(full, PieceType::T).valid());
+}
+
+// Every straight drop is reachable too, so the reachable best is never worse.
+void test_reachable_covers_straight_drops() {
+  uint32_t rng = 77;
+  for (int trial = 0; trial < 200; ++trial) {
+    Board b;
+    for (int x = 0; x < kBoardW; ++x) {
+      const int h = static_cast<int>(xorshift(rng) % 9);
+      for (int r = 0; r < h; ++r)
+        if (xorshift(rng) % 5) b.set(x, kBoardH - 1 - r, 1);  // some holes and overhangs
+    }
+    int rows[kMaxClearRows];
+    if (b.find_full_rows(rows) > 0) continue;
+    for (int t = 0; t < kPieceCount; ++t) {
+      const Placement straight = best_placement(b, static_cast<PieceType>(t));
+      const Placement any = best_reachable_placement(b, static_cast<PieceType>(t));
+      CHECK(straight.valid() == any.valid());
+      if (straight.valid()) CHECK(any.score >= straight.score);
+    }
+  }
+}
+
+// The deep well that only an I clears completely (T, S, Z, J and L reach in for a line or
+// two): NO MERCY never deals the I.
+void test_no_mercy_withholds_the_clear() {
+  const char* rows[] = {"######.###", "######.###", "######.###", "######.###"};
+  const Board b = board_from(rows, 4);
+  for (uint32_t r = 0; r < 64; ++r) {
+    const OracleChoice c = choose_worst_piece(b, r * 0x9E3779B9u, -1);
+    CHECK(c.type != PieceType::I);
+    CHECK(c.target.valid() && c.target.lines < 4);
+  }
+}
+
+// It always deals one of the two worst pieces (by their best reachable spot), both of them
+// over time, and never the banned one.
+void test_no_mercy_deals_from_the_worst_two() {
+  const char* rows[] = {"#.........", "##..#...##", "###.##.###"};
+  const Board b = board_from(rows, 3);
+  int scores[kPieceCount];
+  for (int t = 0; t < kPieceCount; ++t)
+    scores[t] = best_reachable_placement(b, static_cast<PieceType>(t)).score;
+  for (int banned = -1; banned < kPieceCount; ++banned) {
+    bool seen[kPieceCount] = {};
+    for (uint32_t r = 0; r < 64; ++r) {
+      const OracleChoice c = choose_worst_piece(b, r * 0x9E3779B9u, banned);
+      const int t = static_cast<int>(c.type);
+      CHECK(t != banned);
+      seen[t] = true;
+      int better = 0;  // pieces (not banned) worse than this one
+      for (int o = 0; o < kPieceCount; ++o)
+        if (o != banned && scores[o] < scores[t]) ++better;
+      CHECK(better <= 1);
+      CHECK(c.target.score == scores[t]);
+    }
+    int kinds = 0;
+    for (bool s : seen) kinds += s;
+    CHECK(kinds >= 2);
+  }
+}
+
+// A whole game: never three of the same piece in a row, and the bot does far worse than in
+// MELLOW.
+void test_no_mercy_game() {
+  int mellow_lines = 0;
+  int mercy_lines = 0;
+  for (uint32_t seed = 1; seed <= 4; ++seed) {
+    for (int mercy = 0; mercy < 2; ++mercy) {
+      Game g(seed);
+      if (mercy) {
+        g.tick(kUp);  // ZERO EFFORT
+        g.tick(0);
+        g.tick(kUp);  // wraps to NO MERCY
+        g.tick(0);
+        CHECK(g.mode() == GameMode::NoMercy);
+      }
+      tools::GreedyBot bot;
+      int last = -1;
+      int run = 0;
+      bool had_piece = false;
+      for (int i = 0; i < 300000 && g.state() != GameState::GameOver && g.lines() < 150; ++i) {
+        if (g.has_piece() && !had_piece) {
+          const int t = static_cast<int>(g.piece().type);
+          run = t == last ? run + 1 : 1;
+          last = t;
+          if (mercy) CHECK(run <= 2);
+        }
+        had_piece = g.has_piece();
+        g.tick(bot.input(g));
+      }
+      (mercy ? mercy_lines : mellow_lines) += g.lines();
+    }
+  }
+  CHECK(mercy_lines * 3 < mellow_lines);
+}
+
 }  // namespace
 
 int main() {
@@ -687,6 +814,11 @@ int main() {
   test_zero_effort_replans_and_gives_up();
   test_zero_effort_game_plays_itself();
   test_zero_effort_comes_back();
+  test_reachable_finds_tucks();
+  test_reachable_covers_straight_drops();
+  test_no_mercy_withholds_the_clear();
+  test_no_mercy_deals_from_the_worst_two();
+  test_no_mercy_game();
   if (g_failures == 0) std::printf("all tests passed\n");
   return g_failures == 0 ? 0 : 1;
 }

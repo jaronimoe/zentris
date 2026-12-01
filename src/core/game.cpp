@@ -43,6 +43,7 @@ int lines_per_level(GameMode mode) {
     case GameMode::Rush: return 4;
     case GameMode::Zenless: return 1;
     case GameMode::ZeroEffort: return 10;
+    case GameMode::NoMercy: return 10;
   }
   return 10;
 }
@@ -53,13 +54,15 @@ const char* mode_name(GameMode mode) {
     case GameMode::Rush: return "RUSH";
     case GameMode::Zenless: return "ZENLESS";
     case GameMode::ZeroEffort: return "ZERO EFFORT";
+    case GameMode::NoMercy: return "EVIL ORACLE";
   }
   return "";
 }
 
 GameMode title_mode(int slot) {
   static constexpr GameMode kOrder[kModeCount] = {GameMode::ZeroEffort, GameMode::Mellow,
-                                                  GameMode::Rush, GameMode::Zenless};
+                                                  GameMode::Rush, GameMode::Zenless,
+                                                  GameMode::NoMercy};
   return kOrder[((slot % kModeCount) + kModeCount) % kModeCount];
 }
 
@@ -150,6 +153,8 @@ void Game::start() {
   das_dir_ = 0;
   das_timer_ = 0;
   planner_.reset();
+  last_type_ = -1;
+  repeats_ = 0;
   state_ = GameState::Playing;
   emit(GameEvent::Start);
   spawn();
@@ -159,8 +164,15 @@ void Game::start() {
 void Game::spawn() {
   const bool zero_effort = mode_ == GameMode::ZeroEffort;
   OracleChoice choice;
-  if (!zero_effort || !planner_.next(board_, random(), choice))
+  if (mode_ == GameMode::NoMercy) {
+    // The worst piece, but never three of the same in a row.
+    choice = choose_worst_piece(board_, random(), repeats_ >= 2 ? last_type_ : -1);
+  } else if (!zero_effort || !planner_.next(board_, random(), choice)) {
     choice = choose_piece(board_, random());
+  }
+  const int type = static_cast<int>(choice.type);
+  repeats_ = type == last_type_ ? repeats_ + 1 : 1;
+  last_type_ = type;
   oracle_target_ = choice.target;
   piece_ = {choice.type, 0, kSpawnX, kSpawnY};
   // ZERO EFFORT: the piece comes already turned and lined up over its spot.

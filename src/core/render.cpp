@@ -218,7 +218,7 @@ void draw_title(Framebuffer& fb, const Game& game) {
   // Mode picker: stick up/down. The TOP box shows the selected mode's best score.
   for (int m = 0; m < kModeCount; ++m) {
     const GameMode mode = title_mode(m);
-    const int y = 124 + m * 14;
+    const int y = 120 + m * 12;
     if (mode == game.mode()) {
       char label[24] = "> ";
       std::strcat(label, mode_name(mode));

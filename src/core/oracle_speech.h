@@ -19,8 +19,9 @@ struct LineSet {
   int count;
 };
 
-// The oracle's lines for an event (oracle_lines.cpp). Empty for events it ignores.
-LineSet oracle_lines(GameEvent event);
+// The oracle's lines for an event (oracle_lines.cpp). Empty for events it ignores. In NO MERCY
+// some events get spiteful lines of their own.
+LineSet oracle_lines(GameEvent event, GameMode mode = GameMode::Mellow);
 
 // Watches the game for events and decides what the oracle says, and for how long.
 class OracleSpeech {

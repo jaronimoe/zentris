@@ -65,13 +65,14 @@ constexpr int kTicksPerSecond = 60;
 
 // Chosen on the title screen. Modes differ in how fast the levels (and so the speed) go up.
 // In ZERO EFFORT every piece spawns lined up over its spot and the oracle builds toward a
-// 4-line clear every cycle. The values index the saved records, so new modes go at the end.
-enum class GameMode : uint8_t { Mellow, Rush, Zenless, ZeroEffort };
-constexpr int kModeCount = 4;
+// 4-line clear every cycle; in NO MERCY it deals the worst piece it can. The values index the
+// saved records, so new modes go at the end.
+enum class GameMode : uint8_t { Mellow, Rush, Zenless, ZeroEffort, NoMercy };
+constexpr int kModeCount = 5;
 
 int lines_per_level(GameMode mode);
 const char* mode_name(GameMode mode);
-// The modes in the order the title lists them, easiest first.
+// The modes in the order the title lists them, easiest first, hardest last.
 GameMode title_mode(int slot);
 
 enum RecordFlag : uint8_t {
@@ -156,6 +157,8 @@ class Game {
   ActivePiece piece_{PieceType::I, 0, 0, 0};
   Placement oracle_target_;
   FourLinePlanner planner_;  // ZERO EFFORT only
+  int last_type_ = -1;       // the piece dealt last, and how many times in a row (NO MERCY)
+  int repeats_ = 0;
   bool has_piece_ = false;
 
   uint32_t rng_;

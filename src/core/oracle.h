@@ -44,6 +44,19 @@ Placement best_placement(const Board& board, PieceType type);
 // heuristic is close to the best count as equal.
 OracleChoice choose_piece(const Board& board, uint32_t random_bits);
 
+// --- NO MERCY mode ---
+
+// Best spot (by the board heuristic) for `type` among every spot it can lock in when played
+// from the spawn: moves, soft drops and rotations with SRS wall kicks, so tucks and spins
+// count. Timing is ignored (some tucks can't be done in time at high gravity). Invalid if the
+// piece can't even spawn.
+Placement best_reachable_placement(const Board& board, PieceType type);
+
+// Deals one of the two pieces whose best reachable spot is worst for the player, at random.
+// `banned_type` (a PieceType index, or -1) is left out: the caller passes the piece that was
+// just dealt twice in a row. The target is that piece's best spot.
+OracleChoice choose_worst_piece(const Board& board, uint32_t random_bits, int banned_type);
+
 // --- ZERO EFFORT mode ---
 
 constexpr int kPlanRows = 4;  // rows a cycle fills before its 4-line clear

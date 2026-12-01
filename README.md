@@ -19,6 +19,7 @@ gets no new features; tag `birch-final` marks its last maintained version.
 | 3 | Clean streak multiplier, the oracle's speech bubble, saved records | done |
 | — | Game modes (MELLOW / RUSH / ZENLESS) with records per mode | done |
 | — | ZERO EFFORT mode: pieces spawn lined up, every clear is a 4-line clear | done |
+| — | NO MERCY mode: the oracle deals the worst piece, tucks and spins considered | done |
 | — | Browser player with on-screen touch controls, published to GitHub Pages | done |
 | 4 | Pico 2 W port: a game on the birch console, stick and buttons, records in flash | frozen at tag `birch-final` — never run on hardware |
 | 5 | Touch on the device's menus | dropped with the birch port |
@@ -55,6 +56,20 @@ with lined-up pieces, until the board allows a cycle again. In simulations after
 off the plan, 4-line clears came back within 20 pieces most of the time and always within 80.
 The plan comes from a small depth-first search over the column heights with a step budget and
 a cache of dead ends, so a replan stays well under a millisecond on a desktop.
+
+### NO MERCY
+
+The opposite: the oracle deals the worst piece it can. For each piece it finds the best spot
+the player can really reach, searching every move, soft drop and rotation (with SRS wall
+kicks) from the spawn, so tucks under overhangs and spins count. Timing is ignored, which
+errs in the player's favour at high gravity. The piece whose best spot is worst by the board
+heuristic is the worst piece; the oracle deals one of the worst two at random, and never the
+same piece three times in a row. Its secret target is that piece's best spot. The oracle has
+spiteful lines of its own in this mode.
+
+It is harsh: S, Z and O make up about three quarters of the pieces, and the greedy test bot
+(straight drops only) tops out after about 30 pieces without a line. One choice takes about
+0.1 ms on a desktop.
 
 ## Layout
 
@@ -130,9 +145,10 @@ clears, gaps, game over and the control sounds):
 
 ## Rules (current)
 
-- Four modes, picked on the title screen with up/down, easiest first: ZERO EFFORT
+- Five modes, picked on the title screen with up/down, easiest first: ZERO EFFORT
   (see above, a level every 10 lines), MELLOW (a level every 10 lines, classic NES pace),
-  RUSH (every 4 lines) and ZENLESS (every line). MELLOW is selected when the game starts.
+  RUSH (every 4 lines), ZENLESS (every line) and NO MERCY (see above, a level every 10
+  lines). MELLOW is selected when the game starts.
 - NES-style gravity curve: 48 frames per row at level 0 down to 1 at level 29.
 - Scoring: 40 / 100 / 300 / 1200 × (level + 1) × streak multiplier, +1 per soft-dropped row,
   +2 per hard-dropped row.
@@ -143,8 +159,8 @@ clears, gaps, game over and the control sounds):
 - Each mode keeps its own records for score, lines, level and clean streak, each beaten on its
   own. The title screen shows the selected mode's records; at game over, numbers that beat a
   record turn orange. The simulator saves them to `~/.zentris_hiscore` (one line per mode:
-  score lines level streak; in the order MELLOW, RUSH, ZENLESS, ZERO EFFORT, so older files
-  still load).
+  score lines level streak; in the order MELLOW, RUSH, ZENLESS, ZERO EFFORT, NO MERCY, so
+  older files still load).
 - 0.5 s lock delay, resets on move/rotate (max 15 per new lowest row).
 - No next-piece preview: in Zentris the next piece depends on where you put this one.
 - Sound: the title is quiet apart from a blip when the mode changes. The music starts with
