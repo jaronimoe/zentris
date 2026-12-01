@@ -8,8 +8,8 @@ import struct
 import sys
 import zlib
 
-SIZE = 80
-BLOCK = 24
+SIZE = 74
+BLOCK = 22
 BEVEL = 3
 # palette.h, T piece: base, light, dark; plus the ink outline.
 BASE, LIGHT, DARK = (178, 74, 224), (222, 160, 250), (100, 30, 140)
