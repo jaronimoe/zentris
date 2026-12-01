@@ -197,6 +197,42 @@ void test_clears_pump_the_music() {
   CHECK(music.clipped_samples() == 0);
 }
 
+// The clear flourishes and gap buzzes sustain while held, so they must be let go: their last
+// note used to ring on until the game ended.
+void test_stingers_ring_out() {
+  for (int rate : {kRate, 48000}) {
+    for (int event = 0; event < 6; ++event) {  // clears of 1-4 lines, a gap, a broken streak
+      Soundtrack music(rate);
+      music.start(1);
+      std::vector<int16_t> buf(rate);
+      music.render(buf.data(), rate);
+      if (event < 4) music.clear(event + 1); else music.gap(event == 5);
+      music.render(buf.data(), rate / 4);
+      CHECK(music.stinger_sounding());
+      music.render(buf.data(), rate * 7 / 4);
+      CHECK(!music.stinger_sounding());
+    }
+
+    // And it is gone from the mix: next to the same music without the clear, next to nothing
+    // is left two seconds on.
+    Soundtrack with(rate), without(rate);
+    with.start(1);
+    without.start(1);
+    std::vector<int16_t> a(rate), b(rate);
+    with.render(a.data(), rate);
+    without.render(b.data(), rate);
+    with.clear(1);
+    for (int i = 0; i < 3; ++i) {
+      with.render(a.data(), rate);
+      without.render(b.data(), rate);
+    }
+    double diff = 0;
+    for (int i = 0; i < rate; ++i) diff += std::abs(a[i] - b[i]);
+    // A held note left about 600 here; the filter's fading swell leaves a few.
+    CHECK(diff / rate < 50.0);
+  }
+}
+
 void test_gap_glitch_recovers() {
   for (bool broken : {false, true}) {
     Soundtrack music;
@@ -355,6 +391,7 @@ int main() {
   test_stage_changes_on_the_bar();
   test_four_lines_preview_the_next_stage();
   test_clears_pump_the_music();
+  test_stingers_ring_out();
   test_gap_glitch_recovers();
   test_game_over_winds_down();
   test_pause_muffles();

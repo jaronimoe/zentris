@@ -40,6 +40,7 @@ class Soundtrack {
   void render(int16_t* out, int frames);
 
   bool playing() const { return running_; }
+  bool stinger_sounding() const;  // a clear flourish or gap buzz still rings
   int stage() const { return stage_; }
   int bar_stage() const { return bar_stage_; }  // what the current bar plays (a preview may differ)
   int bar() const { return bar_; }
@@ -91,6 +92,9 @@ class Soundtrack {
 
   Phrase phrase_;
   bool phrase_active_ = false;
+  // Samples until the stinger voice's note is let go (0: none held). Its instruments sustain,
+  // so without this a flourish's last note would ring on.
+  int stinger_gate_ = 0;
 
   // Effect state, in seconds since the event.
   float duck_t_ = 1e9f;

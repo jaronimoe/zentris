@@ -254,6 +254,7 @@ void Soundtrack::start(int stage) {
   preview_pending_ = cymbal_pending_ = false;
   pending_clear_ = 0;
   phrase_active_ = false;
+  stinger_gate_ = 0;
   for (int& g : gate_) g = 0;
   duck_t_ = damage_t_ = 1e9f;
   duck_depth_ = boost_hz_ = damage_ = damage_sag_ = pause_mix_ = 0.0f;
@@ -267,6 +268,7 @@ void Soundtrack::stop() {
   running_ = false;
   ending_ = false;
   phrase_active_ = false;
+  stinger_gate_ = 0;
   synth_.silence();
 }
 
@@ -292,12 +294,15 @@ void Soundtrack::gap(bool streak_broken) {
     start_phrase(notes, 2, 0.12 * sample_rate_, kGapBuzz);
   } else {
     synth_.note_on(kSfxStinger, 50.0f, kGapBuzz);
+    stinger_gate_ = static_cast<int>(0.24 * sample_rate_);  // two of the phrase's notes
     phrase_active_ = false;
   }
   synth_.note_on(kSfxNoise, 62.0f, kGapCrunch);
 }
 
 void Soundtrack::set_paused(bool paused) { paused_ = paused; }
+
+bool Soundtrack::stinger_sounding() const { return synth_.sounding(kSfxStinger); }
 
 void Soundtrack::game_over() {
   if (running_) ending_ = true;
@@ -532,12 +537,15 @@ void Soundtrack::render(int16_t* out, int frames) {
     }
     if (phrase_active_ && phrase_.timer <= 0.0) {
       synth_.note_on(kSfxStinger, static_cast<float>(phrase_.notes[phrase_.index]), phrase_.ins);
+      // Each note is held until the next one is due; the last one then rings out.
+      stinger_gate_ = std::max(1, static_cast<int>(std::ceil(phrase_.interval)));
       phrase_.timer += phrase_.interval;
       if (++phrase_.index >= phrase_.count) phrase_active_ = false;
     }
     int n = std::min(frames, kChunk);
     if (running_) n = std::min(n, static_cast<int>(std::ceil(step_timer_ / std::max(tape_, 0.05f))));
     if (phrase_active_) n = std::min(n, static_cast<int>(std::ceil(phrase_.timer)));
+    if (stinger_gate_ > 0) n = std::min(n, stinger_gate_);
     n = std::max(n, 1);
 
     update_fx(n);
@@ -546,6 +554,10 @@ void Soundtrack::render(int16_t* out, int frames) {
     frames -= n;
     step_timer_ -= n * (ending_ ? std::max(tape_, 0.05f) : 1.0f);
     if (phrase_active_) phrase_.timer -= n;
+    if (stinger_gate_ > 0 && (stinger_gate_ -= n) <= 0) {
+      stinger_gate_ = 0;
+      synth_.note_off(kSfxStinger);
+    }
   }
 }
 
