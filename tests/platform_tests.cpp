@@ -16,6 +16,7 @@
 #include "platform/common/file_storage.h"
 #include "platform/common/pad_input.h"
 #include "platform/common/saved_records.h"
+#include "platform/miyoo/audio_pump.h"
 #include "platform/miyoo/miyoo_input.h"
 #include "platform/miyoo/screen_blit.h"
 
@@ -373,6 +374,30 @@ void test_miyoo_menu_tap_exits_combo_does_not() {
   CHECK(!f.exit && f.held == 0);
 }
 
+void test_miyoo_r1_toggles_sound() {
+  MiyooInput in;
+  in.key_event(miyoo::kKeyT, miyoo::kPress);
+  miyoo::InputFrame f = in.frame(GameState::Playing);
+  CHECK(f.toggle_sound && f.held == 0);
+  in.key_event(miyoo::kKeyT, miyoo::kRepeat);  // holding it toggles once
+  CHECK(!in.frame(GameState::Playing).toggle_sound);
+  in.key_event(miyoo::kKeyT, miyoo::kRelease);
+  CHECK(!in.frame(GameState::Playing).toggle_sound);
+
+  MiyooInput cpu;  // SELECT+START+R1 is Onion's CPU clock key
+  cpu.key_event(miyoo::kKeyRightCtrl, miyoo::kPress);
+  cpu.key_event(miyoo::kKeyEnter, miyoo::kPress);
+  cpu.key_event(miyoo::kKeyT, miyoo::kPress);
+  CHECK(!cpu.frame(GameState::Playing).toggle_sound);
+
+  MiyooInput menu;  // a MENU combo, not a toggle, and not an exit either
+  menu.key_event(miyoo::kKeyEsc, miyoo::kPress);
+  menu.key_event(miyoo::kKeyT, miyoo::kPress);
+  menu.key_event(miyoo::kKeyEsc, miyoo::kRelease);
+  f = menu.frame(GameState::Playing);
+  CHECK(!f.toggle_sound && !f.exit);
+}
+
 // The input drives a whole game: start, pause, play to game over, back to the title.
 void test_miyoo_drives_game() {
   Game g(5);
@@ -489,6 +514,90 @@ void test_file_storage_round_trip() {
   std::remove(path);
 }
 
+constexpr uint64_t kMs = 1000000;
+
+// Writes like a non-blocking /dev/dsp would: at most `limit` bytes.
+int pump_write(miyoo::AudioPump& p, std::vector<uint8_t>& device, int limit, uint64_t now) {
+  const int n = std::min(limit, p.pending_bytes());
+  device.insert(device.end(), p.pending(), p.pending() + n);
+  p.consumed(n, now);
+  return n;
+}
+
+void test_audio_pump_tops_up_to_target() {
+  miyoo::AudioPump p(48000, 2, 60);
+  CHECK(p.frame_bytes() == 4 && p.target_frames() == 2880);
+  miyoo::DspSpace space{65536, 65536};  // empty device
+  CHECK(p.frames_wanted(&space, 0) == 2880);
+
+  space.free_bytes = 65536 - 2000 * 4;  // 2000 frames still queued
+  CHECK(p.frames_wanted(&space, 0) == 880);
+
+  space.free_bytes = 65536 - 4000 * 4;  // more than the target: nothing
+  CHECK(p.frames_wanted(&space, 0) == 0);
+
+  space = {100 * 4, 1000 * 4};  // a device buffer smaller than the target: only what fits
+  CHECK(p.frames_wanted(&space, 0) == 100);
+}
+
+void test_audio_pump_keeps_short_writes() {
+  miyoo::AudioPump p(48000, 2, 60);
+  std::vector<int16_t> mono(1000);
+  for (int i = 0; i < 1000; ++i) mono[i] = static_cast<int16_t>(i * 7 - 3000);
+  p.push(mono.data(), 1000);
+  CHECK(p.pending_bytes() == 4000);
+
+  std::vector<uint8_t> device;
+  pump_write(p, device, 1501, 0);  // a short write, mid-frame
+  CHECK(p.pending_bytes() == 2499);
+
+  // What's pending counts as queued: an empty device wants only the rest.
+  const miyoo::DspSpace space{65536 - 1501, 65536};
+  const int want = p.frames_wanted(&space, 0);
+  CHECK(want == 2880 - 375 - 624);  // 1501 bytes in the device, 2499 pending (624 whole frames)
+
+  std::vector<int16_t> more(want, 5);
+  p.push(more.data(), want);
+  pump_write(p, device, 1 << 20, 0);
+  CHECK(p.pending_bytes() == 0);
+
+  // Every sample arrived in order, on both channels.
+  CHECK(device.size() == static_cast<size_t>((1000 + want) * 4));
+  bool ok = true;
+  for (int i = 0; i < 1000 + want; ++i) {
+    int16_t l, r;
+    std::memcpy(&l, &device[i * 4], 2);
+    std::memcpy(&r, &device[i * 4 + 2], 2);
+    const int16_t expect = i < 1000 ? mono[i] : 5;
+    ok = ok && l == expect && r == expect;
+  }
+  CHECK(ok);
+}
+
+void test_audio_pump_paces_by_clock() {
+  miyoo::AudioPump p(48000, 1, 60);  // and mono
+  CHECK(p.frame_bytes() == 2);
+  std::vector<int16_t> mono(miyoo::AudioPump::kMaxFrames);
+  std::vector<uint8_t> device;
+
+  int n = p.frames_wanted(nullptr, 0);
+  CHECK(n == 2880);
+  p.push(mono.data(), n);
+  pump_write(p, device, 1 << 20, 0);
+  CHECK(p.frames_wanted(nullptr, 0) == 0);
+  CHECK(p.frames_wanted(nullptr, 20 * kMs) == 960);  // 20 ms played
+
+  // A long stall (or the device slept): back to one target's worth, not a flood.
+  CHECK(p.frames_wanted(nullptr, 5000 * kMs) == 2880);
+
+  // A device that takes less than offered: the rest waits, nothing more is rendered.
+  n = p.frames_wanted(nullptr, 5000 * kMs);
+  p.push(mono.data(), n);
+  pump_write(p, device, 1000, 5000 * kMs);
+  CHECK(p.pending_bytes() == 2 * 2880 - 1000);
+  CHECK(p.frames_wanted(nullptr, 5000 * kMs) == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -507,11 +616,15 @@ int main() {
   test_miyoo_up_keeps_its_role();
   test_miyoo_quick_tap_counts_once();
   test_miyoo_menu_tap_exits_combo_does_not();
+  test_miyoo_r1_toggles_sound();
   test_miyoo_drives_game();
   test_miyoo_placement();
   test_miyoo_pack();
   test_miyoo_draw_frame();
   test_file_storage_round_trip();
+  test_audio_pump_tops_up_to_target();
+  test_audio_pump_keeps_short_writes();
+  test_audio_pump_paces_by_clock();
   if (g_failures == 0) std::printf("all tests passed\n");
   return g_failures == 0 ? 0 : 1;
 }

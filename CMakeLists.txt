@@ -69,8 +69,10 @@ if(ZENTRIS_BUILD_SIM OR ZENTRIS_BUILD_TOOLS OR ZENTRIS_BUILD_MIYOO)
 endif()
 
 if(ZENTRIS_BUILD_TOOLS OR ZENTRIS_BUILD_MIYOO)
-  # The Miyoo Mini's button mapping and screen scaling: no Linux headers, tested on the host.
+  # The Miyoo Mini's button mapping, screen scaling and audio pacing: no Linux headers, tested
+  # on the host.
   add_library(zentris_miyoo_logic STATIC
+    src/platform/miyoo/audio_pump.cpp
     src/platform/miyoo/miyoo_input.cpp
     src/platform/miyoo/screen_blit.cpp
   )
@@ -80,7 +82,7 @@ endif()
 
 if(ZENTRIS_BUILD_MIYOO)
   add_executable(zentris_miyoo src/platform/miyoo/main.cpp)
-  target_link_libraries(zentris_miyoo PRIVATE zentris_miyoo_logic zentris_file_storage)
+  target_link_libraries(zentris_miyoo PRIVATE zentris_miyoo_logic zentris_soundtrack zentris_file_storage)
   target_compile_options(zentris_miyoo PRIVATE -Wall -Wextra)
   # The device's libstdc++ may be older than the toolchain's; carry our own.
   target_link_options(zentris_miyoo PRIVATE -static-libstdc++ -static-libgcc)
@@ -111,16 +113,16 @@ if(EMSCRIPTEN)
   # Static site in <build>/web: zentris.js + zentris.wasm next to the page files.
   set(web_out ${CMAKE_BINARY_DIR}/web)
   add_executable(zentris_web src/platform/web/main.cpp)
-  target_link_libraries(zentris_web PRIVATE zentris_core)
+  target_link_libraries(zentris_web PRIVATE zentris_soundtrack)
   target_compile_options(zentris_web PRIVATE -Wall -Wextra)
   set_target_properties(zentris_web PROPERTIES OUTPUT_NAME zentris RUNTIME_OUTPUT_DIRECTORY ${web_out})
   target_link_options(zentris_web PRIVATE
     -sENVIRONMENT=web
     -sMODULARIZE=1
     -sEXPORT_NAME=createZentris
-    -sEXPORTED_RUNTIME_METHODS=HEAPU8
+    -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPF32
   )
-  foreach(page_file index.html player.css player.js)
+  foreach(page_file index.html player.css player.js audio-worklet.js)
     configure_file(web/${page_file} ${web_out}/${page_file} COPYONLY)
   endforeach()
 endif()

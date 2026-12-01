@@ -33,6 +33,7 @@ enum KeyValue : int { kRelease = 0, kPress = 1, kRepeat = 2 };
 struct InputFrame {
   uint16_t held = 0;  // Actions to hold for the game's next ticks
   bool exit = false;  // leave the game, back to Onion
+  bool toggle_sound = false;  // R1 was pressed: sound on/off
 };
 
 // Zentris's controls on the Miyoo Mini:
@@ -44,6 +45,8 @@ struct InputFrame {
 //   X                 hard drop
 //   START             start / pause
 //   SELECT            pause
+//   R1                sound on/off (not while SELECT+START are held: SELECT+START+R1 is
+//                     Onion's CPU clock key)
 //   MENU              tapped on its own: exit. Held with other keys it stays Onion's
 //                     (MENU + volume sets the brightness, MENU + power takes a screenshot),
 //                     so those combos never quit the game.
@@ -65,6 +68,7 @@ class MiyooInput {
   bool menu_down_ = false;
   bool menu_alone_ = false;  // no other key went down while MENU was held
   bool exit_ = false;
+  bool toggle_sound_ = false;
 };
 
 }  // namespace zentris::miyoo

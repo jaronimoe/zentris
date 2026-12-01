@@ -1,7 +1,8 @@
 "use strict";
 
 // Runs the game core (zentris.js / zentris.wasm) in the page: a fixed 60 Hz step like the
-// desktop simulator, on-screen buttons for touch screens, and the simulator's keyboard keys.
+// desktop simulator, on-screen buttons for touch screens, the simulator's keyboard keys, and
+// the soundtrack through Web Audio (audio-worklet.js).
 
 const W = 320;
 const H = 240;
@@ -131,9 +132,89 @@ document.addEventListener("contextmenu", (e) => e.preventDefault());
 document.addEventListener("gesturestart", (e) => e.preventDefault());
 document.addEventListener("dblclick", (e) => e.preventDefault());
 
+// --- Sound ----------------------------------------------------------------------------
+//
+// Pushed from the game loop like the simulator does it: after the frame's ticks, the wasm
+// side renders enough to keep about AUDIO_QUEUE_S queued, and the worklet plays it. The
+// soundtrack renders at the context's own rate, so nothing is resampled.
+
+const AUDIO_QUEUE_S = 0.1;  // rides out an uneven frame; still feels immediate
+const MAX_AUDIO_FRAMES = 8192;  // zentris_audio_render's limit
+
+const soundButton = document.getElementById("sound");
+const audio = { game: null, ctx: null, node: null, gain: null, end: 0 };  // end: when the queue runs dry
+let muted = false;
+try {
+  muted = localStorage.getItem("zentris.muted") === "1";
+} catch (e) {}
+
+function showMuted() {
+  soundButton.setAttribute("aria-pressed", String(muted));
+  if (audio.gain) audio.gain.gain.value = muted ? 0 : 1;
+}
+
+function toggleMute() {
+  muted = !muted;
+  try {
+    localStorage.setItem("zentris.muted", muted ? "1" : "0");
+  } catch (e) {}
+  showMuted();
+}
+
+// Browsers only start audio from a user gesture, so the context is made on the first one.
+// Nothing in the game happens before an input, so the soundtrack still sees it all.
+function unlockAudio() {
+  if (!audio.game) return;
+  if (!audio.ctx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = new AC({ latencyHint: "interactive" });
+    audio.ctx = ctx;
+    if (!ctx.audioWorklet) return;  // old browser, or not a secure context: no sound
+    audio.game._zentris_audio_init(ctx.sampleRate);
+    ctx.audioWorklet.addModule("audio-worklet.js").then(() => {
+      const node = new AudioWorkletNode(ctx, "zentris-output",
+                                        { numberOfInputs: 0, outputChannelCount: [1] });
+      const gain = ctx.createGain();
+      node.connect(gain).connect(ctx.destination);
+      audio.node = node;
+      audio.gain = gain;
+      showMuted();
+    }).catch((err) => console.warn("No sound:", err));
+  }
+  if (audio.ctx.state !== "running" && !document.hidden) audio.ctx.resume().catch(() => {});
+}
+
+for (const type of ["pointerdown", "pointerup", "touchend", "keydown"])
+  window.addEventListener(type, unlockAudio, true);
+
+function feedAudio() {
+  const { ctx, node, game } = audio;
+  if (!node || ctx.state !== "running") return;
+  const now = ctx.currentTime;
+  if (audio.end < now) audio.end = now;  // ran dry (a stall, a hidden tab)
+  const frames = Math.min(Math.floor((now + AUDIO_QUEUE_S - audio.end) * ctx.sampleRate),
+                          MAX_AUDIO_FRAMES);
+  if (frames < 128) return;  // one render quantum at least
+  const ptr = game._zentris_audio_render(frames) >> 2;
+  const chunk = game.HEAPF32.slice(ptr, ptr + frames);
+  node.port.postMessage(chunk, [chunk.buffer]);
+  audio.end += frames / ctx.sampleRate;
+}
+
+// No focus on press, so Space (hard drop) can't toggle it again afterwards.
+soundButton.addEventListener("pointerdown", (e) => e.preventDefault());
+soundButton.addEventListener("click", toggleMute);
+showMuted();
+
 // --- Keyboard -------------------------------------------------------------------------
 
 window.addEventListener("keydown", (e) => {
+  if (e.code === "KeyM" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    toggleMute();
+    return;
+  }
   if (!(e.code in KEYS) || e.ctrlKey || e.metaKey || e.altKey) return;
   e.preventDefault();
   if (!e.repeat) press(KEYS[e.code]);
@@ -168,6 +249,7 @@ fitScreen();
 createZentris().then((game) => {
   const seed = crypto.getRandomValues(new Uint32Array(1))[0];
   game._zentris_init(seed);
+  audio.game = game;
   statusLine.textContent = "";
 
   const tick = () => {
@@ -176,7 +258,12 @@ createZentris().then((game) => {
   };
 
   // Leaving the page (app switch, locked phone) pauses a running game.
+  // The sound stops with it and comes back with the page.
   document.addEventListener("visibilitychange", () => {
+    if (audio.ctx) {
+      if (document.hidden) audio.ctx.suspend().catch(() => {});
+      else audio.ctx.resume().catch(() => {});
+    }
     if (!document.hidden) return;
     releaseAll();
     if (game._zentris_playing()) {
@@ -203,6 +290,7 @@ createZentris().then((game) => {
       image.data.set(game.HEAPU8.subarray(ptr, ptr + W * H * 4));
       ctx.putImageData(image, 0, 0);
     }
+    feedAudio();
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

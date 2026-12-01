@@ -1,16 +1,20 @@
 // Browser player: the game core compiled to WebAssembly. player.js runs the 60 Hz loop,
-// passes in the held Actions from the on-screen buttons and keyboard, and draws the RGBA
-// frame this file hands back. Records are kept in localStorage.
+// passes in the held Actions from the on-screen buttons and keyboard, draws the RGBA frame
+// this file hands back and pulls the soundtrack's samples for Web Audio. Records are kept in
+// localStorage.
 
 #include <emscripten/emscripten.h>
 
+#include <algorithm>
 #include <cstdint>
 
 #include "core/game.h"
+#include "core/game_sound.h"
 #include "core/gfx.h"
 #include "core/next_window.h"
 #include "core/oracle_speech.h"
 #include "core/render.h"
+#include "core/soundtrack.h"
 #include "core/storage.h"
 
 // One key per game mode, "score lines level streak". Storage may be unavailable (private
@@ -56,6 +60,14 @@ zentris::Game* game = nullptr;
 zentris::MysteryNextWindow next;
 zentris::OracleSpeech speech;
 
+// Made by zentris_audio_init once the page knows the audio device's sample rate.
+zentris::Soundtrack* music = nullptr;
+zentris::GameSound* sound = nullptr;
+
+constexpr int kMaxAudioFrames = 8192;
+int16_t audio_pcm[kMaxAudioFrames];
+float audio_out[kMaxAudioFrames];
+
 }  // namespace
 
 extern "C" {
@@ -70,6 +82,7 @@ EMSCRIPTEN_KEEPALIVE void zentris_tick(uint16_t held) {
   game->tick(held);
   next.tick();
   speech.tick(*game);
+  if (sound) sound->update(*game);
 }
 
 EMSCRIPTEN_KEEPALIVE bool zentris_playing() {
@@ -88,6 +101,27 @@ EMSCRIPTEN_KEEPALIVE uint8_t* zentris_render() {
     rgba[i * 4 + 3] = 255;
   }
   return rgba;
+}
+
+// Sets up the soundtrack at the audio device's rate, so nothing needs resampling.
+EMSCRIPTEN_KEEPALIVE void zentris_audio_init(int sample_rate) {
+  if (music) return;
+  static zentris::Soundtrack music_instance(sample_rate);
+  static zentris::GameSound sound_instance(music_instance);
+  music = &music_instance;
+  sound = &sound_instance;
+}
+
+// Renders the next `frames` mono samples (at most 8192) as floats in [-1, 1] and returns them.
+EMSCRIPTEN_KEEPALIVE float* zentris_audio_render(int frames) {
+  frames = std::clamp(frames, 0, kMaxAudioFrames);
+  if (!music) {
+    std::fill(audio_out, audio_out + frames, 0.0f);
+    return audio_out;
+  }
+  music->render(audio_pcm, frames);
+  for (int i = 0; i < frames; ++i) audio_out[i] = audio_pcm[i] * (1.0f / 32768.0f);
+  return audio_out;
 }
 
 }  // extern "C"

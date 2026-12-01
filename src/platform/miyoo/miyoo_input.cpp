@@ -46,6 +46,12 @@ void MiyooInput::key_event(int code, int value) {
   }
   if (pressed && menu_down_) menu_alone_ = false;  // a MENU combo (any key, even volume)
 
+  if (code == kKeyT) {
+    const uint16_t onion_combo = bit(kBtnSelect) | bit(kBtnStart);
+    if (pressed && !menu_down_ && (down_ & onion_combo) != onion_combo) toggle_sound_ = true;
+    return;
+  }
+
   const int b = button_for(code);
   if (b < 0) return;
   if (pressed) {
@@ -77,6 +83,8 @@ InputFrame MiyooInput::frame(GameState state) {
 
   f.exit = exit_;
   exit_ = false;
+  f.toggle_sound = toggle_sound_;
+  toggle_sound_ = false;
   return f;
 }
 

@@ -143,6 +143,34 @@ svg {
   font-size: 12px;
 }
 
+/* Sound on/off: a speaker with waves, or crossed out while muted. */
+.pill.icon {
+  padding: 0 14px;
+}
+
+.pill.icon svg {
+  width: 22px;
+}
+
+.pill.icon .on,
+.pill.icon .off {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+#sound[aria-pressed="true"] .on,
+#sound[aria-pressed="false"] .off {
+  display: none;
+}
+
+#sound:active {
+  background: var(--paper-pressed);
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 var(--shadow);
+}
+
 #dpad {
   width: var(--pad);
   height: var(--pad);

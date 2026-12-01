@@ -25,7 +25,7 @@ gets no new features; tag `birch-final` marks its last maintained version.
 | 5 | Touch on the device's menus | dropped with the birch port |
 | 6 | Content for the NEXT window (a micro game or animated pixels) | idea pending |
 | 7 | Miyoo Mini port: an Onion OS app, framebuffer + evdev, records in the app folder | built — not yet run on hardware |
-| 8 | 8-bit sound effects and adaptive chiptune music (10 stages that build with the level) | in the simulator; browser and Miyoo next |
+| 8 | 8-bit sound effects and adaptive chiptune music (10 stages that build with the level) | done in the simulator and the browser; Miyoo Mini built — not yet heard on hardware |
 
 ## The oracle
 
@@ -138,7 +138,7 @@ clears, gaps, game over and the control sounds):
 | Enter            | START            | start / pause                |
 | P                | SELECT           | pause                        |
 | H                | —                | toggle oracle target (debug) |
-| M                | —                | mute / unmute                |
+| M                | R1               | sound on / off               |
 | Esc              | —                | quit simulator               |
 
 `--scale N` sets the window scale (default 3).
@@ -171,8 +171,13 @@ clears, gaps, game over and the control sounds):
 ## Web player
 
 A static page that runs the game in the browser, with on-screen buttons for phones
-(D-pad, rotate, drop, start, pause) and the simulator's keys on a keyboard. The oracle's
+(D-pad, rotate, drop, start, pause, sound) and the simulator's keys on a keyboard. The oracle's
 target outline is not available there. Needs Emscripten (`brew install emscripten`).
+
+Sound plays through Web Audio (an AudioWorklet, `web/audio-worklet.js`, fed from the game
+loop at the device's own sample rate). Browsers only allow it after a user gesture, so it
+starts with the first tap or key press. The speaker button or M turns it on and off, and the
+page remembers the choice. An iPhone in silent mode plays no sound; that's iOS's choice.
 
 ```bash
 emcmake cmake -S . -B build-web -DCMAKE_BUILD_TYPE=Release && cmake --build build-web -j
@@ -190,8 +195,11 @@ Pushes to `main` publish the player to https://jaronimoe.github.io/zentris/ via
 
 ## On the Miyoo Mini (Onion OS)
 
-The app draws straight into the Linux framebuffer and reads the buttons from
-`/dev/input/event0`, with no SDL and no libraries besides libc. It reads the screen size from
+The app draws straight into the Linux framebuffer, reads the buttons from
+`/dev/input/event0` and writes its sound to OSS `/dev/dsp`, with no SDL and no libraries
+besides libc. Onion starts apps with `libpadsp.so` preloaded, which passes `/dev/dsp` on to
+its audioserver; the soundtrack renders at 48 kHz stereo, a rate the chip plays natively. The
+device's volume keys set the volume as usual. It reads the screen size from
 the driver, so one build fits the v4 (750x560) and the 640x480 models. The 320x240 frame is
 drawn at 2x and centred; on the v4 that leaves black bars of 55 px at the sides and 40 px at
 the top and bottom.
@@ -221,11 +229,15 @@ The app folder ends up in `build-miyoo/sdcard/App/Zentris`.
 | X               | hard drop                                                  |
 | START           | start / pause                                              |
 | SELECT          | pause                                                      |
+| R1              | sound on / off                                             |
 | MENU            | tap on its own: back to Onion (MENU combos stay Onion's)   |
 
 When the device sleeps (Onion stops the app while the screen is off), a game in progress
 comes back paused. The Miyoo Mini's panel shows its framebuffer upside down, so the image is
 drawn turned 180°. If it shows upside down anyway, add `--no-rotate` to `launch.sh`.
+
+If there's no sound, `zentris.log` says why: a working start logs a `dsp:` line with the
+rate, channels and buffer the driver agreed to.
 
 ## On the birch console (frozen)
 

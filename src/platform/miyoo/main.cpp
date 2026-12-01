@@ -1,7 +1,12 @@
 // Zentris on the Miyoo Mini (Onion OS): the game core drawn straight into the Linux
-// framebuffer (/dev/fb0), buttons read from /dev/input/event0. No SDL, nothing to link but
-// libc, and the screen size comes from the driver, so the same build fits the 640x480
-// models and the v4's 750x560.
+// framebuffer (/dev/fb0), buttons read from /dev/input/event0, sound written to OSS
+// /dev/dsp. No SDL, nothing to link but libc, and the screen size comes from the driver, so
+// the same build fits the 640x480 models and the v4's 750x560.
+//
+// Sound: Onion starts every app with libpadsp.so preloaded, which hands what is written to
+// /dev/dsp on to its audioserver (the one owner of the audio hardware). The chip plays 8,
+// 16, 32 or 48 kHz only, so the soundtrack renders at 48 kHz, in stereo like Onion's own
+// RetroArch driver. No device means no sound; the game runs anyway.
 //
 // Usage: zentris [--records PATH] [--no-rotate]
 //   --records    where the records live (default: zentris_records.txt in the current folder;
@@ -15,6 +20,7 @@
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/soundcard.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -25,11 +31,14 @@
 #include <string>
 
 #include "core/game.h"
+#include "core/game_sound.h"
 #include "core/gfx.h"
 #include "core/next_window.h"
 #include "core/oracle_speech.h"
 #include "core/render.h"
+#include "core/soundtrack.h"
 #include "platform/common/file_storage.h"
+#include "platform/miyoo/audio_pump.h"
 #include "platform/miyoo/miyoo_input.h"
 #include "platform/miyoo/screen_blit.h"
 
@@ -163,6 +172,95 @@ class Screen {
   int back_ = 0;
 };
 
+// libpadsp catches open() but not open64(), which 64-bit file offsets would turn it into.
+#if defined(_FILE_OFFSET_BITS) && _FILE_OFFSET_BITS == 64
+#error "build with 32-bit file offsets, or libpadsp won't see /dev/dsp being opened"
+#endif
+
+// OSS output, kept topped up from the main loop by an AudioPump: non-blocking writes, about
+// 60 ms queued here (audioserver adds its own buffering after that).
+class Speaker {
+ public:
+  static constexpr int kWantRate = 48000;
+  static constexpr int kTargetMs = 60;
+
+  bool open() {
+    fd_ = ::open("/dev/dsp", O_WRONLY | O_NONBLOCK);
+    if (fd_ < 0) return fail("open /dev/dsp");
+    int frag = (16 << 16) | 10;  // 16 fragments of 1 KB: ~85 ms at 48 kHz stereo; only a hint
+    if (ioctl(fd_, SNDCTL_DSP_SETFRAGMENT, &frag) < 0)
+      std::fprintf(stderr, "dsp: can't set the fragment size (%s)\n", std::strerror(errno));
+    int format = AFMT_S16_LE;
+    channels_ = 2;
+    rate_ = kWantRate;
+    if (ioctl(fd_, SNDCTL_DSP_SETFMT, &format) < 0) return fail("SNDCTL_DSP_SETFMT");
+    if (format != AFMT_S16_LE) {
+      std::fprintf(stderr, "dsp: no 16-bit output (format %#x)\n", format);
+      close();
+      return false;
+    }
+    if (ioctl(fd_, SNDCTL_DSP_CHANNELS, &channels_) < 0) return fail("SNDCTL_DSP_CHANNELS");
+    if (ioctl(fd_, SNDCTL_DSP_SPEED, &rate_) < 0) return fail("SNDCTL_DSP_SPEED");
+    if (channels_ < 1 || channels_ > 2 || rate_ < 8000) {
+      std::fprintf(stderr, "dsp: unusable output (%d channels, %d Hz)\n", channels_, rate_);
+      close();
+      return false;
+    }
+    audio_buf_info info;
+    has_space_ = ioctl(fd_, SNDCTL_DSP_GETOSPACE, &info) == 0;
+    std::fprintf(stderr, "dsp: %d Hz, %d channel(s), buffer %s\n", rate_, channels_,
+                 has_space_ ? (std::to_string(info.fragstotal) + " x " +
+                               std::to_string(info.fragsize) + " bytes").c_str()
+                            : "size unknown (pacing by the clock)");
+    return true;
+  }
+
+  int rate() const { return rate_; }
+  int channels() const { return channels_; }
+
+  // Tops the device up from `music`. Call once per pass, after the game ticks.
+  void feed(zentris::miyoo::AudioPump& pump, zentris::Soundtrack& music, uint64_t now) {
+    if (fd_ < 0) return;
+    zentris::miyoo::DspSpace space;
+    audio_buf_info info;
+    const bool known = has_space_ && ioctl(fd_, SNDCTL_DSP_GETOSPACE, &info) == 0;
+    if (known) space = {info.bytes, info.fragstotal * info.fragsize};
+    const int frames = pump.frames_wanted(known ? &space : nullptr, now);
+    if (frames > 0) {
+      static int16_t mono[zentris::miyoo::AudioPump::kMaxFrames];
+      music.render(mono, frames);
+      pump.push(mono, frames);
+    }
+    if (pump.pending_bytes() > 0) {
+      const ssize_t n = write(fd_, pump.pending(), static_cast<size_t>(pump.pending_bytes()));
+      if (n > 0) {
+        pump.consumed(static_cast<int>(n), now);
+      } else if (n < 0 && errno != EAGAIN && errno != EINTR && !write_failed_) {
+        write_failed_ = true;  // say so once; keep trying
+        std::fprintf(stderr, "write /dev/dsp: %s\n", std::strerror(errno));
+      }
+    }
+  }
+
+  void close() {
+    if (fd_ >= 0) ::close(fd_);
+    fd_ = -1;
+  }
+
+ private:
+  bool fail(const char* what) {
+    std::fprintf(stderr, "%s: %s (no sound)\n", what, std::strerror(errno));
+    close();
+    return false;
+  }
+
+  int fd_ = -1;
+  int rate_ = kWantRate;
+  int channels_ = 2;
+  bool has_space_ = false;
+  bool write_failed_ = false;
+};
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -196,6 +294,9 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  Speaker speaker;
+  const bool sound_on = speaker.open();
+
   static uint16_t pixels[zentris::kScreenW * zentris::kScreenH];
   zentris::Framebuffer fb{pixels, zentris::kScreenW, zentris::kScreenH};
   zentris::FileStorage storage(records_path);
@@ -204,6 +305,10 @@ int main(int argc, char** argv) {
   zentris::OracleSpeech speech;
   zentris::RenderOptions options;
   zentris::miyoo::MiyooInput input;
+  zentris::Soundtrack music(sound_on ? speaker.rate() : zentris::Soundtrack::kSampleRate);
+  zentris::GameSound sound(music);
+  zentris::miyoo::AudioPump pump(speaker.rate(), speaker.channels(), Speaker::kTargetMs);
+  bool muted = false;
 
   constexpr uint64_t kStepNs = 1000000000ull / zentris::kTicksPerSecond;
   // Longer than this between passes means the device slept (Onion stops the app with
@@ -220,12 +325,19 @@ int main(int argc, char** argv) {
 
     const zentris::miyoo::InputFrame in = input.frame(game.state());
     if (in.exit) break;
+    if (in.toggle_sound) {
+      muted = !muted;
+      music.set_volume(muted ? 0.0f : 1.0f);
+    }
 
     const uint64_t now = now_ns();
     const uint64_t gap = now - last;
     last = now;
     if (gap > kSleptNs) {
-      if (game.state() == zentris::GameState::Playing) game.tick(zentris::kPause);
+      if (game.state() == zentris::GameState::Playing) {
+        game.tick(zentris::kPause);
+        sound.update(game);
+      }
       accumulator = 0;
       next_frame = now;
     } else {
@@ -236,8 +348,10 @@ int main(int argc, char** argv) {
       game.tick(in.held);
       next.tick();
       speech.tick(game);
+      sound.update(game);
       accumulator -= kStepNs;
     }
+    speaker.feed(pump, music, now_ns());
 
     zentris::render(game, next, speech, fb, options);
     zentris::miyoo::draw_frame(fb, screen.back());
@@ -250,6 +364,7 @@ int main(int argc, char** argv) {
   }
 
   close(input_fd);
+  speaker.close();
   screen.close();
   return 0;
 }
