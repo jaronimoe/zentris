@@ -44,4 +44,45 @@ Placement best_placement(const Board& board, PieceType type);
 // heuristic is close to the best count as equal.
 OracleChoice choose_piece(const Board& board, uint32_t random_bits);
 
+// --- ZERO EFFORT mode ---
+
+constexpr int kPlanRows = 4;  // rows a cycle fills before its 4-line clear
+// The most pieces one cycle takes: the stack beside the well, then the final I.
+constexpr int kMaxPlanSteps = (kBoardW - 1) * kPlanRows / 4 + 1;
+
+// Plans the pieces for ZERO EFFORT: each cycle fills the bottom four rows except one well
+// column (picked at random), then an I drops into the well and clears all four. Every piece
+// lands flush, so no piece ever leaves a hole. The plan is kept between pieces and only
+// redone when the board no longer looks the way the plan expects (a piece went elsewhere).
+class FourLinePlanner {
+ public:
+  // Forgets the current plan (a new game).
+  void reset();
+
+  // Picks the next piece and its spot. Returns false when the board can't become a 4-line
+  // clear any more (blocks above the bottom four rows, a hole, no free column for a well);
+  // the caller then falls back to choose_piece(). It is asked again at the next spawn.
+  bool next(const Board& board, uint32_t random_bits, OracleChoice& choice);
+
+  // The current well column, or -1 without a plan. For tests.
+  int well() const { return well_; }
+  // Search steps the last replan took. For tests (the budget keeps it cheap on the Pico).
+  int last_search_nodes() const { return last_nodes_; }
+
+ private:
+  struct Step {
+    PieceType type;
+    int8_t rot, x;  // the landing row follows from dropping it on the board
+  };
+
+  bool replan(const Board& board, uint32_t random_bits);
+
+  Step steps_[kMaxPlanSteps] = {};
+  int count_ = 0;
+  int pos_ = 0;
+  int well_ = -1;
+  int8_t expected_[kBoardW] = {};  // column heights the plan expects before steps_[pos_]
+  int last_nodes_ = 0;
+};
+
 }  // namespace zentris

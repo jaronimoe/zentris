@@ -42,6 +42,7 @@ int lines_per_level(GameMode mode) {
     case GameMode::Mellow: return 10;  // classic NES pace
     case GameMode::Rush: return 4;
     case GameMode::Zenless: return 1;
+    case GameMode::ZeroEffort: return 10;
   }
   return 10;
 }
@@ -51,8 +52,15 @@ const char* mode_name(GameMode mode) {
     case GameMode::Mellow: return "MELLOW";
     case GameMode::Rush: return "RUSH";
     case GameMode::Zenless: return "ZENLESS";
+    case GameMode::ZeroEffort: return "ZERO EFFORT";
   }
   return "";
+}
+
+GameMode title_mode(int slot) {
+  static constexpr GameMode kOrder[kModeCount] = {GameMode::ZeroEffort, GameMode::Mellow,
+                                                  GameMode::Rush, GameMode::Zenless};
+  return kOrder[((slot % kModeCount) + kModeCount) % kModeCount];
 }
 
 int streak_multiplier(int streak) {
@@ -84,8 +92,9 @@ void Game::tick(uint16_t held) {
     case GameState::Title:
       random();  // the moment Start is pressed seeds the run
       if (pressed & (kUp | kDown)) {
-        const int step = (pressed & kUp) ? kModeCount - 1 : 1;  // wraps around
-        mode_ = static_cast<GameMode>((static_cast<int>(mode_) + step) % kModeCount);
+        int slot = 0;
+        while (title_mode(slot) != mode_) ++slot;
+        mode_ = title_mode(slot + ((pressed & kUp) ? -1 : 1));  // wraps around
       }
       if (pressed & kStart) start();
       break;
@@ -138,6 +147,7 @@ void Game::start() {
   clear_count_ = 0;
   das_dir_ = 0;
   das_timer_ = 0;
+  planner_.reset();
   state_ = GameState::Playing;
   emit(GameEvent::Start);
   spawn();
@@ -145,9 +155,18 @@ void Game::start() {
 
 // The next piece is only decided now, after the previous one landed and its lines cleared.
 void Game::spawn() {
-  const OracleChoice choice = choose_piece(board_, random());
+  const bool zero_effort = mode_ == GameMode::ZeroEffort;
+  OracleChoice choice;
+  if (!zero_effort || !planner_.next(board_, random(), choice))
+    choice = choose_piece(board_, random());
   oracle_target_ = choice.target;
   piece_ = {choice.type, 0, kSpawnX, kSpawnY};
+  // ZERO EFFORT: the piece comes already turned and lined up over its spot.
+  const Placement& t = choice.target;
+  if (zero_effort && t.valid() && board_.fits(choice.type, t.rot, t.x, kSpawnY)) {
+    piece_.rot = t.rot;
+    piece_.x = t.x;
+  }
   phase_ = Phase::Falling;
   phase_timer_ = 0;
   gravity_timer_ = 0;

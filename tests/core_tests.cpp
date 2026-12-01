@@ -363,12 +363,24 @@ void test_modes() {
   CHECK(lines_per_level(GameMode::Mellow) == 10);
   CHECK(lines_per_level(GameMode::Rush) == 4);
   CHECK(lines_per_level(GameMode::Zenless) == 1);
+  CHECK(lines_per_level(GameMode::ZeroEffort) == 10);
+
+  // The title lists the easiest first; the enum order only indexes the saved records.
+  CHECK(title_mode(0) == GameMode::ZeroEffort);
+  CHECK(title_mode(1) == GameMode::Mellow);
+  CHECK(title_mode(3) == GameMode::Zenless);
 
   Game g(3);
   CHECK(g.mode() == GameMode::Mellow);
+  g.tick(kUp);
+  g.tick(0);
+  CHECK(g.mode() == GameMode::ZeroEffort);
   g.tick(kUp);  // wraps around
   g.tick(0);
   CHECK(g.mode() == GameMode::Zenless);
+  g.tick(kDown);
+  g.tick(0);
+  CHECK(g.mode() == GameMode::ZeroEffort);
   g.tick(kDown);
   g.tick(0);
   CHECK(g.mode() == GameMode::Mellow);
@@ -401,7 +413,9 @@ void test_hi_score_per_mode() {
 
 void test_zenless_levels_per_line() {
   Game g(42);
-  g.tick(kUp);  // Zenless
+  g.tick(kDown);  // Rush
+  g.tick(0);
+  g.tick(kDown);  // Zenless
   g.tick(0);
   tools::GreedyBot bot;
   while (g.lines() < 12 && g.state() != GameState::GameOver) g.tick(bot.input(g));
@@ -475,6 +489,172 @@ void test_oracle_lines_fit() {
   }
 }
 
+uint32_t xorshift(uint32_t& s) {
+  s ^= s << 13;
+  s ^= s >> 17;
+  s ^= s << 5;
+  return s;
+}
+
+// Drops the oracle's piece on its target, like a player who never touches anything, and
+// clears full rows. Returns how many.
+int land(Board& b, const OracleChoice& c) {
+  b.place(c.type, c.target.rot, c.target.x, c.target.y);
+  int rows[kMaxClearRows];
+  const int n = b.find_full_rows(rows);
+  b.remove_rows(rows, n);
+  return n;
+}
+
+bool board_is_empty(const Board& b) {
+  for (int y = 0; y < kBoardH; ++y)
+    for (int x = 0; x < kBoardW; ++x)
+      if (b.at(x, y)) return false;
+  return true;
+}
+
+// From an empty board every cycle is nine flush pieces and an I that clears four lines,
+// leaving the board empty again. Wells and pieces vary from cycle to cycle.
+void test_zero_effort_cycles() {
+  bool wells[kBoardW] = {};
+  bool types[kPieceCount] = {};
+  int max_nodes = 0;
+  for (uint32_t seed = 1; seed <= 300; ++seed) {
+    FourLinePlanner planner;
+    Board b;
+    uint32_t rng = seed;
+    for (int cycle = 0; cycle < 4; ++cycle) {
+      for (int piece = 0; piece < kMaxPlanSteps; ++piece) {
+        OracleChoice c;
+        CHECK(planner.next(b, xorshift(rng), c));
+        if (piece == 0) {
+          wells[planner.well()] = true;
+          if (planner.last_search_nodes() > max_nodes) max_nodes = planner.last_search_nodes();
+        }
+        types[static_cast<int>(c.type)] = true;
+        const bool last = piece == kMaxPlanSteps - 1;
+        CHECK(c.target.valid() && c.target.new_holes == 0);
+        CHECK(c.target.lines == (last ? 4 : 0));
+        if (last) CHECK(c.type == PieceType::I);
+        CHECK(land(b, c) == (last ? 4 : 0));
+      }
+      CHECK(board_is_empty(b));
+    }
+  }
+  for (bool w : wells) CHECK(w);
+  for (bool t : types) CHECK(t);
+  CHECK(max_nodes < 200);  // plans from an empty board are found quickly
+}
+
+// A piece put somewhere else gets a new plan if the board can still become a 4-line clear;
+// otherwise the planner gives up and the normal oracle takes over until it can again.
+void test_zero_effort_replans_and_gives_up() {
+  FourLinePlanner planner;
+  OracleChoice c;
+
+  const char* hole[] = {".#........", "##.......#"};
+  CHECK(!planner.next(board_from(hole, 2), 1, c));
+  CHECK(planner.well() == -1);
+
+  const char* tall[] = {"#.........", "#.........", "#.........", "#.........", "#........."};
+  CHECK(!planner.next(board_from(tall, 5), 1, c));
+
+  // Only column 5 is free for a well, and five columns of three cells can't be filled.
+  const char* no_well[] = {"#####.####"};
+  CHECK(!planner.next(board_from(no_well, 1), 1, c));
+
+  // A J and an L dropped at the walls, not part of any plan: finished within one cycle, then
+  // back to empty.
+  const char* off_plan[] = {"#........#", "###....###"};
+  for (uint32_t seed = 1; seed <= 50; ++seed) {
+    Board b = board_from(off_plan, 2);
+    uint32_t rng = seed;
+    int pieces = 0;
+    int lines = 0;
+    while (lines == 0 && pieces < kMaxPlanSteps) {
+      CHECK(planner.next(b, xorshift(rng), c));
+      CHECK(c.target.new_holes == 0);
+      lines = land(b, c);
+      ++pieces;
+    }
+    CHECK(lines == 4);
+    CHECK(board_is_empty(b));
+  }
+
+  // Once the board is empty again, a new cycle starts.
+  CHECK(planner.next(Board{}, 7, c));
+  CHECK(planner.well() >= 0);
+}
+
+// ZERO EFFORT with nobody at the controls (or only dropping): every piece spawns lined up
+// over its spot and every clear is four lines, ten pieces apart.
+void test_zero_effort_game_plays_itself() {
+  for (int hard = 0; hard < 2; ++hard) {
+    Game g(21);
+    g.tick(kUp);  // Mellow -> ZERO EFFORT
+    g.tick(0);
+    CHECK(g.mode() == GameMode::ZeroEffort);
+    g.tick(kStart);
+    g.tick(0);
+    int pieces = 0;
+    int prev_lines = 0;
+    bool had_piece = false;
+    uint16_t input = 0;
+    for (int i = 0; i < 500000 && g.lines() < 40 && g.state() == GameState::Playing; ++i) {
+      if (g.has_piece() && !had_piece) {
+        CHECK(g.piece().rot == g.oracle_target().rot && g.piece().x == g.oracle_target().x);
+        ++pieces;
+      }
+      had_piece = g.has_piece();
+      input = hard && g.has_piece() && !input ? kHardDrop : 0;
+      g.tick(input);
+      if (g.lines() != prev_lines) {
+        CHECK(g.lines() - prev_lines == 4);
+        CHECK(pieces % kMaxPlanSteps == 0);
+        prev_lines = g.lines();
+      }
+    }
+    CHECK(g.state() == GameState::Playing);
+    CHECK(g.lines() == 40 && pieces == 100);
+    CHECK(g.level() == 4);
+    CHECK(g.streak() == 100);
+  }
+}
+
+// ZERO EFFORT after the player pushes one piece to the right wall and then lets go: the normal
+// oracle may take over for a while, but 4-line clears come back without any help.
+void test_zero_effort_comes_back() {
+  for (uint32_t seed = 1; seed <= 20; ++seed) {
+    Game g(seed);
+    g.tick(kUp);  // ZERO EFFORT
+    g.tick(0);
+    g.tick(kStart);
+    g.tick(0);
+    int pieces = 0;
+    int after = -1;  // pieces since the push
+    bool had_piece = false;
+    bool back = false;
+    for (int i = 0; i < 1000000 && !back && after < 100; ++i) {
+      if (g.has_piece() && !had_piece) {
+        ++pieces;
+        if (after >= 0) ++after;
+      }
+      had_piece = g.has_piece();
+      uint16_t input = 0;
+      if (after < 0 && pieces == 3 + static_cast<int>(seed % 5) && g.has_piece()) {
+        const ActivePiece& p = g.piece();
+        if (g.board().fits(p.type, p.rot, p.x + 1, p.y)) input = (i & 1) ? kRight : 0;
+        else after = 0;
+      }
+      const int lines = g.lines();
+      g.tick(input);
+      back = after >= 0 && g.lines() - lines == 4;
+    }
+    CHECK(back);
+    CHECK(g.state() == GameState::Playing);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -503,6 +683,10 @@ int main() {
   test_speech();
   test_wrap_text();
   test_oracle_lines_fit();
+  test_zero_effort_cycles();
+  test_zero_effort_replans_and_gives_up();
+  test_zero_effort_game_plays_itself();
+  test_zero_effort_comes_back();
   if (g_failures == 0) std::printf("all tests passed\n");
   return g_failures == 0 ? 0 : 1;
 }

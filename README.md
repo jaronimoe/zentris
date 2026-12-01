@@ -16,6 +16,7 @@ their first run on real hardware (see [Roadmap](#roadmap)).
 | 2 | Oracle picks every piece (clean clears first, otherwise fill the lowest gap without a hole) | done |
 | 3 | Clean streak multiplier, the oracle's speech bubble, saved records | done |
 | — | Game modes (MELLOW / RUSH / ZENLESS) with records per mode | done |
+| — | ZERO EFFORT mode: pieces spawn lined up, every clear is a 4-line clear | done |
 | — | Browser player with on-screen touch controls, published to GitHub Pages | done |
 | 4 | Pico 2 W port: a game on the birch console, stick and buttons, records in flash | built — not yet run on hardware |
 | 5 | Touch on the device's menus | planned, part of the Pico port |
@@ -35,6 +36,22 @@ When a piece is about to spawn, the oracle tries every piece in every rotation a
 
 It decides only after the previous piece landed and its lines cleared, so there is no preview.
 Its intended spot is kept secret; press **H** in the simulator to outline it (debug).
+
+### ZERO EFFORT
+
+In ZERO EFFORT the oracle plans a whole cycle instead: it picks a random well column, fills
+the bottom four rows around it with pieces that each land flush (never a hole), then deals an
+I for the well, which clears all four rows. From an empty board that is nine pieces and the I,
+and the board is empty again. Every piece spawns already turned and lined up over its spot, so
+doing nothing at all (or only dropping) scores a 4-line clear every ten pieces.
+
+The player keeps full control. When a piece lands somewhere else, the oracle plans again from
+the new board if it can still become a 4-line clear (nothing in a free column for the well,
+nothing above the bottom four rows, no holes); otherwise the normal oracle takes over, still
+with lined-up pieces, until the board allows a cycle again. In simulations after one piece put
+off the plan, 4-line clears came back within 20 pieces most of the time and always within 80.
+The plan comes from a small depth-first search over the column heights with a step budget and
+a cache of dead ends, so a replan stays well under a millisecond on a desktop.
 
 ## Layout
 
@@ -99,8 +116,9 @@ mkdir -p shots && ./build/zentris_shot shots
 
 ## Rules (current)
 
-- Three modes, picked on the title screen with the stick (up/down): MELLOW (a level every 10
-  lines, classic NES pace), RUSH (every 4 lines) and ZENLESS (every line).
+- Four modes, picked on the title screen with the stick (up/down), easiest first: ZERO EFFORT
+  (see above, a level every 10 lines), MELLOW (a level every 10 lines, classic NES pace),
+  RUSH (every 4 lines) and ZENLESS (every line). MELLOW is selected when the game starts.
 - NES-style gravity curve: 48 frames per row at level 0 down to 1 at level 29.
 - Scoring: 40 / 100 / 300 / 1200 × (level + 1) × streak multiplier, +1 per soft-dropped row,
   +2 per hard-dropped row.
@@ -111,7 +129,8 @@ mkdir -p shots && ./build/zentris_shot shots
 - Each mode keeps its own records for score, lines, level and clean streak, each beaten on its
   own. The title screen shows the selected mode's records; at game over, numbers that beat a
   record turn orange. The simulator saves them to `~/.zentris_hiscore` (one line per mode:
-  score lines level streak).
+  score lines level streak; in the order MELLOW, RUSH, ZENLESS, ZERO EFFORT, so older files
+  still load).
 - 0.5 s lock delay, resets on move/rotate (max 15 per new lowest row).
 - No next-piece preview: in Zentris the next piece depends on where you put this one.
 
