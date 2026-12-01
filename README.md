@@ -1,12 +1,14 @@
 # Zentris
 
-A Tetris parody for the Raspberry Pico 2 W (320x240 ST7789, analog stick, 6 buttons, touch),
-also on the Miyoo Mini (Onion OS).
+A Tetris parody for the Miyoo Mini (Onion OS) and similar handhelds, drawn as a 320x240 frame.
 The game always hands you the piece you need to clear lines — it just won't tell you where it goes.
 
-Status: fully playable in the desktop simulator and the browser. The Pico port builds as a
-game on the birch console, and the Miyoo Mini port builds as an Onion OS app; both wait for
-their first run on real hardware (see [Roadmap](#roadmap)).
+**Play it in the browser:** https://jaronimoe.github.io/zentris/
+
+Status: fully playable in the desktop simulator and the browser. The Miyoo Mini port builds as
+an Onion OS app and waits for its first run on real hardware (see [Roadmap](#roadmap)). The
+earlier port to the birch console (Raspberry Pico 2 W) is frozen: it stays in the repo but
+gets no new features; tag `birch-final` marks its last maintained version.
 
 ## Roadmap
 
@@ -18,10 +20,11 @@ their first run on real hardware (see [Roadmap](#roadmap)).
 | — | Game modes (MELLOW / RUSH / ZENLESS) with records per mode | done |
 | — | ZERO EFFORT mode: pieces spawn lined up, every clear is a 4-line clear | done |
 | — | Browser player with on-screen touch controls, published to GitHub Pages | done |
-| 4 | Pico 2 W port: a game on the birch console, stick and buttons, records in flash | built — not yet run on hardware |
-| 5 | Touch on the device's menus | planned, part of the Pico port |
+| 4 | Pico 2 W port: a game on the birch console, stick and buttons, records in flash | frozen at tag `birch-final` — never run on hardware |
+| 5 | Touch on the device's menus | dropped with the birch port |
 | 6 | Content for the NEXT window (a micro game or animated pixels) | idea pending |
 | 7 | Miyoo Mini port: an Onion OS app, framebuffer + evdev, records in the app folder | built — not yet run on hardware |
+| 8 | 8-bit sound effects and adaptive chiptune music (10 stages that build with the level) | planned |
 
 ## The oracle
 
@@ -69,9 +72,9 @@ src/core/            hardware-independent C++17 game core (shared by every build
   next_window.*      pluggable content for the NEXT box (placeholder: "?")
 src/platform/sdl/    desktop simulator (SDL3)
 src/platform/web/    browser player: the core as WebAssembly, records in localStorage
-src/platform/common/ hardware-free helpers for the device: controls, dirty-band pushes, records blob
-src/platform/birch/  the game on the birch console (built inside birch's firmware)
+src/platform/common/ hardware-free helpers: the records file (Miyoo), the birch port's controls, dirty bands, records blob
 src/platform/miyoo/  the Miyoo Mini app: Linux framebuffer + input, Onion package files
+src/platform/birch/  the game on the birch console (frozen; built inside birch's firmware)
 cmake/               toolchain file for cross-compiling to the Miyoo Mini
 web/                 browser player page: canvas, on-screen buttons, game loop
 tools/               greedy bot, headless screenshot tool, Miyoo icon generator
@@ -100,23 +103,23 @@ mkdir -p shots && ./build/zentris_shot shots
 
 ## Simulator controls
 
-| Hardware        | Keyboard         | Action                     |
-|-----------------|------------------|----------------------------|
-| Stick left/right| ← → / A D        | move (hold to auto-repeat) |
-| Stick down      | ↓ / S            | soft drop                  |
-| Stick click     | Space            | hard drop                  |
-| Button          | X / K            | rotate clockwise           |
-| Button          | Z / J            | rotate counter-clockwise   |
-| Button          | Enter            | start / pause              |
-| Button          | P                | pause                      |
-| —               | H                | toggle oracle target (debug) |
-| —               | Esc              | quit simulator             |
+| Keyboard         | Miyoo Mini       | Action                       |
+|------------------|------------------|------------------------------|
+| ← → / A D        | D-pad left/right | move (hold to auto-repeat)   |
+| ↓ / S            | D-pad down       | soft drop                    |
+| Space            | X, D-pad up      | hard drop                    |
+| X / K            | A                | rotate clockwise             |
+| Z / J            | B, Y             | rotate counter-clockwise     |
+| Enter            | START            | start / pause                |
+| P                | SELECT           | pause                        |
+| H                | —                | toggle oracle target (debug) |
+| Esc              | —                | quit simulator               |
 
 `--scale N` sets the window scale (default 3).
 
 ## Rules (current)
 
-- Four modes, picked on the title screen with the stick (up/down), easiest first: ZERO EFFORT
+- Four modes, picked on the title screen with up/down, easiest first: ZERO EFFORT
   (see above, a level every 10 lines), MELLOW (a level every 10 lines, classic NES pace),
   RUSH (every 4 lines) and ZENLESS (every line). MELLOW is selected when the game starts.
 - NES-style gravity curve: 48 frames per row at level 0 down to 1 at level 29.
@@ -151,30 +154,8 @@ python3 -m http.server 8123 --directory build-web/web
 Then open http://localhost:8123 (to try it on a phone, use this Mac's address on the same
 network).
 
-## On the handheld (birch)
-
-On the Pico 2 W, Zentris is one of the games on the [birch](https://github.com/jaronimoe/birch-zentris)
-console: birch owns the hardware (display, buttons, stick, flash, battery) and pulls this
-repo in as the submodule `lib/zentris`. Its CMakeLists.txt builds `zentris_core`,
-`zentris_platform_common` and `src/platform/birch/zentris_game.cpp`, and ZENTRIS appears in
-the console's menu. birch's `ZENTRIS.md` has the build steps and a checklist for the first
-run on hardware.
-
-| Button              | Action                                                   |
-|---------------------|----------------------------------------------------------|
-| Stick left/right    | move (hold to auto-repeat)                               |
-| Stick down          | soft drop (only when pushed mostly down)                 |
-| Stick up/down       | pick the mode on the title                               |
-| Red (right)         | rotate clockwise                                         |
-| Yellow, green       | rotate counter-clockwise                                 |
-| Blue (top), stick click | hard drop; blue/yellow also pick the mode on the title |
-| White               | start / pause                                            |
-| Black               | pause while playing, back to the console otherwise       |
-
-Each frame only the 8-row bands that changed go to the panel (a full frame takes ~33 ms over
-SPI). Records are kept in birch's flash storage; the console's FACTORY RESET clears them.
-Touch isn't used yet (roadmap item 5). Pushes to `main` publish it to GitHub Pages via `.github/workflows/pages.yml`;
-the repo's Pages source must be set to "GitHub Actions".
+Pushes to `main` publish the player to https://jaronimoe.github.io/zentris/ via
+`.github/workflows/pages.yml`; the repo's Pages source must be set to "GitHub Actions".
 
 ## On the Miyoo Mini (Onion OS)
 
@@ -214,3 +195,30 @@ The app folder ends up in `build-miyoo/sdcard/App/Zentris`.
 When the device sleeps (Onion stops the app while the screen is off), a game in progress
 comes back paused. The Miyoo Mini's panel shows its framebuffer upside down, so the image is
 drawn turned 180°. If it shows upside down anyway, add `--no-rotate` to `launch.sh`.
+
+## On the birch console (frozen)
+
+This port is frozen: it stays here and should keep building, but new features (such as
+sound) don't come to it. Tag `birch-final` marks its last maintained version.
+
+On the Raspberry Pico 2 W (320x240 ST7789, analog stick, 6 buttons, touch), Zentris is one of
+the games on the [birch](https://github.com/jaronimoe/birch-zentris) console: birch owns the
+hardware (display, buttons, stick, flash, battery) and pulls this repo in as the submodule
+`lib/zentris`. Its CMakeLists.txt builds `zentris_core`, `zentris_platform_common` and
+`src/platform/birch/zentris_game.cpp`, and ZENTRIS appears in the console's menu. birch's
+`ZENTRIS.md` has the build steps and a checklist for the first run on hardware.
+
+| Button              | Action                                                   |
+|---------------------|----------------------------------------------------------|
+| Stick left/right    | move (hold to auto-repeat)                               |
+| Stick down          | soft drop (only when pushed mostly down)                 |
+| Stick up/down       | pick the mode on the title                               |
+| Red (right)         | rotate clockwise                                         |
+| Yellow, green       | rotate counter-clockwise                                 |
+| Blue (top), stick click | hard drop; blue/yellow also pick the mode on the title |
+| White               | start / pause                                            |
+| Black               | pause while playing, back to the console otherwise       |
+
+Each frame only the 8-row bands that changed go to the panel (a full frame takes ~33 ms over
+SPI). Records are kept in birch's flash storage; the console's FACTORY RESET clears them.
+Touch is not used.
