@@ -28,7 +28,26 @@ int button_for(int code) {
 
 constexpr uint16_t bit(int b) { return static_cast<uint16_t>(1u << b); }
 
+constexpr ControlHelp kControls[] = {
+    {"D-PAD LEFT/RIGHT", "MOVE"},
+    {"D-PAD DOWN", "SOFT DROP"},
+    {"X, D-PAD UP", "HARD DROP"},
+    {"A", "ROTATE CLOCKWISE"},
+    {"B, Y", "ROTATE COUNTER-CLOCKWISE"},
+    {"START", "START, PAUSE"},
+    {"SELECT", "PAUSE, RESUME"},
+    {"R1", "SOUND ON/OFF"},
+    {"MENU", "BACK TO ONION"},
+    {"IN MENUS", "D-PAD, THEN START OR A"},
+};
+
 }  // namespace
+
+void set_help_controls(RenderOptions& options) {
+  options.controls = kControls;
+  options.control_count = static_cast<int>(sizeof(kControls) / sizeof(kControls[0]));
+  options.help_hint = "LEFT/RIGHT: PAGE    START OR B: BACK";
+}
 
 void MiyooInput::key_event(int code, int value) {
   if (value == kRepeat) return;  // the game does its own auto-repeat

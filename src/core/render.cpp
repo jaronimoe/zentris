@@ -202,6 +202,18 @@ void draw_panel(Framebuffer& fb, int y, int h) {
   fb.fill_rect(kWell.x + 8, y + 2, kWell.w - 16, h - 4, kPaper);
 }
 
+// A menu line: the selected one between arrows, the others dimmed.
+void draw_menu_item(Framebuffer& fb, int cx, int y, const char* label, bool selected) {
+  if (!selected) {
+    draw_text_centered(fb, cx, y, label, kTextDim);
+    return;
+  }
+  char buf[24] = "> ";
+  std::strcat(buf, label);
+  std::strcat(buf, " <");
+  draw_text_centered(fb, cx, y, buf, kBlocks[2].base);
+}
+
 void draw_title(Framebuffer& fb, const Game& game) {
   const char* kName = "ZENTRIS";
   const int scale = 2;
@@ -215,21 +227,12 @@ void draw_title(Framebuffer& fb, const Game& game) {
   draw_text_centered(fb, cx, 80, "THE UNIVERSE", kPaper);
   draw_text_centered(fb, cx, 90, "PROVIDES", kPaper);
 
-  // Mode picker: stick up/down. The TOP box shows the selected mode's best score.
-  for (int m = 0; m < kModeCount; ++m) {
-    const GameMode mode = title_mode(m);
-    const int y = 120 + m * 12;
-    if (mode == game.mode()) {
-      char label[24] = "> ";
-      std::strcat(label, mode_name(mode));
-      std::strcat(label, " <");
-      draw_text_centered(fb, cx, y, label, kBlocks[2].base);
-    } else {
-      draw_text_centered(fb, cx, y, mode_name(mode), kTextDim);
-    }
-  }
+  // Mode picker, then HELP: up/down. The TOP box shows the selected mode's best score.
+  for (int m = 0; m < kModeCount; ++m)
+    draw_menu_item(fb, cx, 112 + m * 12, mode_name(title_mode(m)), m == game.title_slot());
+  draw_menu_item(fb, cx, 178, "HELP", game.title_slot() == kTitleHelpSlot);
 
-  if ((game.frame() / 30) % 2 == 0) draw_text_centered(fb, cx, 186, "PRESS START", kPaper);
+  if ((game.frame() / 30) % 2 == 0) draw_text_centered(fb, cx, 200, "PRESS START", kPaper);
 }
 
 void draw_labeled_number(Framebuffer& fb, int cx, int y, const char* label, uint32_t value,
@@ -261,6 +264,106 @@ void draw_game_over(Framebuffer& fb, const Game& game) {
   if ((game.frame() / 30) % 2 == 0) draw_text_centered(fb, cx, 154, "PRESS START", kInk);
 }
 
+void draw_pause_menu(Framebuffer& fb, const Game& game) {
+  static constexpr const char* kItems[kPauseItemCount] = {"RESUME", "HELP", "QUIT"};
+  const int cx = kWell.x + kWell.w / 2;
+  draw_text_centered(fb, cx, 84, "PAUSE", kPaper);
+  for (int i = 0; i < kPauseItemCount; ++i)
+    draw_menu_item(fb, cx, 108 + i * 14, kItems[i], i == static_cast<int>(game.pause_item()));
+}
+
+// The help screen covers everything but the sky's edges.
+constexpr Rect kHelpBox{10, 6, 298, 224};
+constexpr int kHelpLeft = kHelpBox.x + 12;
+constexpr int kHelpTop = kHelpBox.y + 27;
+constexpr int kHelpFootY = kHelpBox.y + kHelpBox.h - 30;  // rule above the hint
+constexpr int kHelpLineH = 9;
+
+const char* mode_blurb(GameMode mode) {
+  switch (mode) {
+    case GameMode::ZeroEffort:
+      return "PIECES COME LINED UP OVER THEIR SPOT. JUST DROP THEM FOR 4-LINE CLEARS.";
+    case GameMode::Mellow: return "CLASSIC PACE: THE LEVEL GOES UP EVERY 10 LINES.";
+    case GameMode::Rush: return "FASTER: THE LEVEL GOES UP EVERY 4 LINES.";
+    case GameMode::Zenless: return "THE LEVEL GOES UP WITH EVERY LINE CLEARED.";
+    case GameMode::NoMercy: return "THE ORACLE DEALS THE WORST PIECE IT CAN. A LEVEL EVERY 10 LINES.";
+  }
+  return "";
+}
+
+// Draws `text` word-wrapped to `max_chars` (at most 60) per line; returns the lines used.
+int draw_wrapped(Framebuffer& fb, int x, int y, const char* text, int max_chars, uint16_t c) {
+  char line[64];
+  int len = 0;
+  int lines = 0;
+  for (const char* p = text;;) {
+    while (*p == ' ') ++p;
+    const char* word = p;
+    while (*p && *p != ' ') ++p;
+    int n = static_cast<int>(p - word);
+    if (n > max_chars) n = max_chars;
+    if (n == 0 || (len > 0 && len + 1 + n > max_chars)) {
+      if (len > 0) {
+        line[len] = '\0';
+        draw_text(fb, x, y + lines++ * kHelpLineH, line, c);
+        len = 0;
+      }
+      if (n == 0) return lines;
+    }
+    if (len > 0) line[len++] = ' ';
+    std::memcpy(line + len, word, static_cast<size_t>(n));
+    len += n;
+  }
+}
+
+void draw_help_controls(Framebuffer& fb, const RenderOptions& options) {
+  if (!options.controls || options.control_count <= 0) {
+    draw_text_centered(fb, kHelpBox.x + kHelpBox.w / 2, 110, "SEE THE README", kInk);
+    return;
+  }
+  const int rows = options.control_count < RenderOptions::kMaxControlRows
+                       ? options.control_count
+                       : RenderOptions::kMaxControlRows;
+  for (int i = 0; i < rows; ++i) {
+    const int y = kHelpTop + 2 + i * 13;
+    draw_text(fb, kHelpLeft, y, options.controls[i].buttons, kLabel);
+    draw_text(fb, kHelpLeft + 102, y, options.controls[i].action, kInk);
+  }
+}
+
+// The modes in the title's order, easiest first.
+void draw_help_modes(Framebuffer& fb) {
+  constexpr int kTextChars = (kHelpBox.w - 24) / 6;
+  constexpr int kBlurbX = kHelpLeft + 78;
+  constexpr int kBlurbChars = (kHelpBox.x + kHelpBox.w - 12 - kBlurbX) / 6;
+  int y = kHelpTop;
+  y += draw_wrapped(fb, kHelpLeft, y,
+                    "THE ORACLE PICKS EVERY PIECE. EACH MODE KEEPS ITS OWN RECORDS.", kTextChars,
+                    kInk) * kHelpLineH + 8;
+  for (int m = 0; m < kModeCount; ++m) {
+    const GameMode mode = title_mode(m);
+    draw_text(fb, kHelpLeft, y, mode_name(mode), kLabel);
+    y += draw_wrapped(fb, kBlurbX, y, mode_blurb(mode), kBlurbChars, kInk) * kHelpLineH + 6;
+  }
+}
+
+void draw_help(Framebuffer& fb, const Game& game, const RenderOptions& options) {
+  const int cx = kHelpBox.x + kHelpBox.w / 2;
+  const int page = static_cast<int>(game.help_page());
+  draw_box(fb, kHelpBox);
+  draw_text_centered(fb, cx, kHelpBox.y + 9, page == 0 ? "CONTROLS" : "GAME MODES", kLabel);
+  fb.fill_rect(kHelpBox.x + 10, kHelpBox.y + 20, kHelpBox.w - 20, 1, kInk);
+
+  if (game.help_page() == HelpPage::Controls) draw_help_controls(fb, options);
+  else draw_help_modes(fb);
+
+  fb.fill_rect(kHelpBox.x + 10, kHelpFootY, kHelpBox.w - 20, 1, kInk);
+  if (options.help_hint) draw_text_centered(fb, cx, kHelpFootY + 6, options.help_hint, kInk);
+  const char indicator[8] = {'<', ' ', static_cast<char>('1' + page), '/',
+                             static_cast<char>('0' + kHelpPageCount), ' ', '>', '\0'};
+  draw_text_centered(fb, cx, kHelpFootY + 17, indicator, kLabel);
+}
+
 void draw_oracle_target(Framebuffer& fb, const Game& game) {
   const Placement& t = game.oracle_target();
   if (!t.valid()) return;
@@ -287,7 +390,7 @@ void draw_well(Framebuffer& fb, const Game& game, const RenderOptions& options) 
       draw_title(fb, game);
       return;
     case GameState::Paused:
-      draw_text_centered(fb, kWell.x + kWell.w / 2, 110, "PAUSE", kPaper);
+      draw_pause_menu(fb, game);
       return;
     case GameState::Playing:
     case GameState::GameOver:
@@ -327,6 +430,10 @@ void draw_well(Framebuffer& fb, const Game& game, const RenderOptions& options) 
 void render(const Game& game, NextWindow& next, const OracleSpeech& speech, Framebuffer& fb,
             const RenderOptions& options) {
   draw_background(fb, game.frame(), speech.speaking());
+  if (game.help_open()) {
+    draw_help(fb, game, options);
+    return;
+  }
   draw_speech(fb, speech);
   draw_well(fb, game, options);
 

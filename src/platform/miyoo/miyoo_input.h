@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "core/game.h"
+#include "core/render.h"
 
 namespace zentris::miyoo {
 
@@ -43,13 +44,16 @@ struct InputFrame {
 //   A                 rotate clockwise
 //   B, Y              rotate counter-clockwise
 //   X                 hard drop
-//   START             start / pause
-//   SELECT            pause
+//   START             start / pause; in menus, choose (A too)
+//   SELECT            pause, and resume from the pause menu
 //   R1                sound on/off (not while SELECT+START are held: SELECT+START+R1 is
 //                     Onion's CPU clock key)
 //   MENU              tapped on its own: exit. Held with other keys it stays Onion's
 //                     (MENU + volume sets the brightness, MENU + power takes a screenshot),
 //                     so those combos never quit the game.
+// Fills in the help screen's CONTROLS page with the list above.
+void set_help_controls(RenderOptions& options);
+
 class MiyooInput {
  public:
   // Feed every EV_KEY event, in order.

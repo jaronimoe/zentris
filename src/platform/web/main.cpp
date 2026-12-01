@@ -51,6 +51,26 @@ class LocalStorage : public zentris::Storage {
   }
 };
 
+// The help screen's CONTROLS page: the on-screen buttons first, then the keys.
+constexpr zentris::ControlHelp kHelpControls[] = {
+    {"D-PAD, ARROWS", "MOVE, SOFT DROP"},
+    {"DROP, SPACE", "HARD DROP"},
+    {"RIGHT ROUND, X", "ROTATE CLOCKWISE"},
+    {"LEFT ROUND, Z", "ROTATE COUNTER-CLOCKWISE"},
+    {"START, ENTER", "START, PAUSE"},
+    {"PAUSE, P", "PAUSE, RESUME"},
+    {"SPEAKER, M", "SOUND ON/OFF"},
+    {"IN MENUS", "UP/DOWN, THEN START"},
+};
+
+zentris::RenderOptions render_options() {
+  zentris::RenderOptions options;
+  options.controls = kHelpControls;
+  options.control_count = static_cast<int>(sizeof(kHelpControls) / sizeof(kHelpControls[0]));
+  options.help_hint = "LEFT/RIGHT: PAGE    START: BACK";
+  return options;
+}
+
 uint16_t pixels[zentris::kScreenW * zentris::kScreenH];
 uint8_t rgba[zentris::kScreenW * zentris::kScreenH * 4];
 
@@ -91,7 +111,8 @@ EMSCRIPTEN_KEEPALIVE bool zentris_playing() {
 
 // Draws the current frame and returns it as 320x240 RGBA bytes.
 EMSCRIPTEN_KEEPALIVE uint8_t* zentris_render() {
-  zentris::render(*game, next, speech, fb);
+  static const zentris::RenderOptions options = render_options();
+  zentris::render(*game, next, speech, fb, options);
   for (int i = 0; i < zentris::kScreenW * zentris::kScreenH; ++i) {
     const uint16_t c = pixels[i];
     const uint8_t r = c >> 11, g = (c >> 5) & 0x3F, b = c & 0x1F;

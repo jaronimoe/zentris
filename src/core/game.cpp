@@ -17,6 +17,11 @@ constexpr int kGameOverInputDelay = kCurtainFrames + 30;
 
 constexpr uint32_t kLineScores[kMaxClearRows + 1] = {0, 40, 100, 300, 1200};
 
+// Menus confirm with Start or A (rotate clockwise); the help screen closes with Start,
+// B (rotate counter-clockwise) or Pause.
+constexpr uint16_t kMenuConfirm = kStart | kRotateCW;
+constexpr uint16_t kHelpClose = kStart | kRotateCCW | kPause;
+
 // Frames per row of gravity, NES style.
 int gravity_frames(int level) {
   static constexpr uint8_t kTable[] = {48, 43, 38, 33, 28, 23, 18, 13, 8, 6,
@@ -92,19 +97,18 @@ void Game::tick(uint16_t held) {
   ++frame_;
   sounds_ = 0;
 
+  if (state_ == GameState::Title) random();  // the moment Start is pressed seeds the run
+  if (help_open_) {
+    tick_help(pressed);
+    return;
+  }
+
   switch (state_) {
     case GameState::Title:
-      random();  // the moment Start is pressed seeds the run
-      if (pressed & (kUp | kDown)) {
-        int slot = 0;
-        while (title_mode(slot) != mode_) ++slot;
-        mode_ = title_mode(slot + ((pressed & kUp) ? -1 : 1));  // wraps around
-        sounds_ |= kSoundSelect;
-      }
-      if (pressed & kStart) start();
+      tick_title(pressed);
       break;
     case GameState::Paused:
-      if (pressed & (kStart | kPause)) state_ = GameState::Playing;
+      tick_paused(pressed);
       break;
     case GameState::GameOver:
       ++phase_timer_;
@@ -113,11 +117,64 @@ void Game::tick(uint16_t held) {
     case GameState::Playing:
       if (pressed & (kStart | kPause)) {
         state_ = GameState::Paused;
+        pause_item_ = PauseItem::Resume;
         break;
       }
       tick_playing(held, pressed);
       break;
   }
+}
+
+void Game::tick_title(uint16_t pressed) {
+  if (pressed & (kUp | kDown)) {
+    const int step = (pressed & kUp) ? kTitleSlotCount - 1 : 1;  // wraps around
+    title_slot_ = (title_slot_ + step) % kTitleSlotCount;
+    if (title_slot_ != kTitleHelpSlot) mode_ = title_mode(title_slot_);
+    sounds_ |= kSoundSelect;
+  }
+  if (pressed & kMenuConfirm) {
+    if (title_slot_ == kTitleHelpSlot) {
+      help_open_ = true;
+      help_page_ = HelpPage::Controls;
+    } else {
+      start();
+    }
+  }
+}
+
+// Pause (SELECT) resumes at once; otherwise up/down pick an item and Start or A confirms it.
+void Game::tick_paused(uint16_t pressed) {
+  if (pressed & kPause) {
+    state_ = GameState::Playing;
+    return;
+  }
+  if (pressed & (kUp | kDown)) {
+    const int step = (pressed & kUp) ? kPauseItemCount - 1 : 1;
+    pause_item_ = static_cast<PauseItem>((static_cast<int>(pause_item_) + step) % kPauseItemCount);
+    sounds_ |= kSoundSelect;
+  }
+  if (!(pressed & kMenuConfirm)) return;
+  switch (pause_item_) {
+    case PauseItem::Resume:
+      state_ = GameState::Playing;
+      break;
+    case PauseItem::Help:
+      help_open_ = true;
+      help_page_ = HelpPage::Controls;
+      break;
+    case PauseItem::Quit:
+      quit_to_title();
+      break;
+  }
+}
+
+void Game::tick_help(uint16_t pressed) {
+  if (pressed & (kLeft | kRight)) {
+    const int step = (pressed & kLeft) ? kHelpPageCount - 1 : 1;
+    help_page_ = static_cast<HelpPage>((static_cast<int>(help_page_) + step) % kHelpPageCount);
+    sounds_ |= kSoundSelect;
+  }
+  if (pressed & kHelpClose) help_open_ = false;  // back to the title or the pause menu
 }
 
 bool Game::is_clearing_row(int y) const {
@@ -244,6 +301,21 @@ void Game::game_over() {
   has_piece_ = false;
   state_ = GameState::GameOver;
   phase_timer_ = 0;
+  save_records();
+  emit(GameEvent::GameOver);
+}
+
+// QUIT from the pause menu: what the run beat so far still counts, then back to the title
+// without the curtain or the oracle's game-over line.
+void Game::quit_to_title() {
+  has_piece_ = false;
+  phase_ = Phase::Entry;
+  clear_count_ = 0;
+  save_records();
+  state_ = GameState::Title;
+}
+
+void Game::save_records() {
   Records& best = records_[static_cast<int>(mode_)];
   const auto beat = [this](uint32_t& record, uint32_t value, RecordFlag flag) {
     if (value <= record) return;
@@ -255,7 +327,6 @@ void Game::game_over() {
   beat(best.level, static_cast<uint32_t>(level_), kRecordLevel);
   beat(best.streak, static_cast<uint32_t>(best_streak_), kRecordStreak);
   if (new_records_ && storage_) storage_->save_records(static_cast<int>(mode_), best);
-  emit(GameEvent::GameOver);
 }
 
 void Game::emit(GameEvent event) {

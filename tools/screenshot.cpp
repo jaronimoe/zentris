@@ -8,6 +8,7 @@
 #include "core/game.h"
 #include "core/next_window.h"
 #include "core/render.h"
+#include "platform/miyoo/miyoo_input.h"
 
 using namespace zentris;
 
@@ -113,6 +114,23 @@ int main(int argc, char** argv) {
          ++guard < 50000)
     step(bot.input(game));
   shoot("speech.bmp");
+
+  // The pause menu and the help screen, with the Miyoo Mini's controls.
+  RenderOptions miyoo;
+  miyoo::set_help_controls(miyoo);
+  const auto tap = [&](uint16_t input) {
+    step(input);
+    step(0);
+  };
+  tap(kPause);
+  tap(kDown);
+  shoot("pause.bmp");
+  tap(kStart);
+  shoot("help_controls.bmp", miyoo);
+  tap(kRight);
+  shoot("help_modes.bmp", miyoo);
+  tap(kPause);  // closes help
+  tap(kPause);  // resumes
 
   bot.set_reckless(true);
   guard = 0;

@@ -37,6 +37,21 @@ constexpr KeyBinding kBindings[] = {
     {SDL_SCANCODE_P, zentris::kPause},
 };
 
+// The help screen's CONTROLS page.
+constexpr zentris::ControlHelp kHelpControls[] = {
+    {"LEFT/RIGHT, A/D", "MOVE"},
+    {"DOWN, S", "SOFT DROP"},
+    {"SPACE", "HARD DROP"},
+    {"X, K", "ROTATE CLOCKWISE"},
+    {"Z, J", "ROTATE COUNTER-CLOCKWISE"},
+    {"ENTER", "START, PAUSE"},
+    {"P", "PAUSE, RESUME"},
+    {"M", "SOUND ON/OFF"},
+    {"H", "ORACLE TARGET - DEBUG"},
+    {"ESC", "QUIT THE SIMULATOR"},
+    {"IN MENUS", "UP/DOWN, THEN ENTER OR X"},
+};
+
 uint16_t read_input() {
   const bool* keys = SDL_GetKeyboardState(nullptr);
   uint16_t held = 0;
@@ -103,6 +118,9 @@ int main(int argc, char** argv) {
   zentris::MysteryNextWindow next;
   zentris::OracleSpeech speech;
   zentris::RenderOptions options;
+  options.controls = kHelpControls;
+  options.control_count = static_cast<int>(sizeof(kHelpControls) / sizeof(kHelpControls[0]));
+  options.help_hint = "LEFT/RIGHT: PAGE    ENTER OR Z: BACK";
 
   // Audio is pushed from this loop (no audio thread, so no locking). Without a device the
   // game runs silent.

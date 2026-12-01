@@ -424,6 +424,81 @@ void test_miyoo_drives_game() {
   CHECK(g.state() == GameState::Title);
 }
 
+// The pause menu and help on the Miyoo's buttons. An Up held through the pause menu stays a
+// menu Up after resuming: it doesn't hard-drop the piece.
+void test_miyoo_pause_menu_and_help() {
+  Game g(1);
+  MiyooInput in;
+  auto press = [&](int code) {
+    in.key_event(code, miyoo::kPress);
+    g.tick(in.frame(g.state()).held);
+    in.key_event(code, miyoo::kRelease);
+    g.tick(in.frame(g.state()).held);
+  };
+  press(miyoo::kKeyEnter);
+  CHECK(g.state() == GameState::Playing);
+  press(miyoo::kKeyRightCtrl);  // SELECT
+  press(miyoo::kKeyDown);
+  press(miyoo::kKeySpace);  // A
+  CHECK(g.help_open());
+  press(miyoo::kKeyRight);
+  CHECK(g.help_page() == HelpPage::Modes);
+  press(miyoo::kKeyLeftCtrl);  // B
+  CHECK(!g.help_open());
+  CHECK(g.state() == GameState::Paused);
+
+  in.key_event(miyoo::kKeyUp, miyoo::kPress);  // held from here on
+  g.tick(in.frame(g.state()).held);
+  CHECK(g.pause_item() == PauseItem::Resume);  // Help -> Resume
+  press(miyoo::kKeyRightCtrl);
+  CHECK(g.state() == GameState::Playing);
+  const int y = g.piece().y;
+  for (int i = 0; i < 5; ++i) g.tick(in.frame(g.state()).held);
+  CHECK(g.has_piece());
+  CHECK(g.piece().y <= y + 1);  // gravity at most, no hard drop
+  in.key_event(miyoo::kKeyUp, miyoo::kRelease);
+  g.tick(in.frame(g.state()).held);
+
+  press(miyoo::kKeyEnter);  // START pauses
+  press(miyoo::kKeyUp);     // -> QUIT
+  press(miyoo::kKeyEnter);
+  CHECK(g.state() == GameState::Title);
+}
+
+// Every character on the Miyoo's CONTROLS page is in the font, and the rows fit their columns.
+void test_miyoo_help_controls() {
+  RenderOptions options;
+  miyoo::set_help_controls(options);
+  CHECK(options.control_count > 0);
+  CHECK(options.control_count <= RenderOptions::kMaxControlRows);
+  CHECK(options.help_hint != nullptr);
+
+  static uint16_t a[8 * 8], b[8 * 8];
+  Framebuffer fa{a, 8, 8}, fb{b, 8, 8};
+  auto in_font = [&](char c) {
+    if (c == ' ' || c == '?') return true;
+    std::fill(a, a + 64, 0);
+    std::fill(b, b + 64, 0);
+    const char s[2] = {c, '\0'};
+    draw_text(fa, 0, 0, s, 1);
+    draw_text(fb, 0, 0, "?", 1);
+    return !std::equal(a, a + 64, b);  // missing glyphs are drawn as '?'
+  };
+  auto all_in_font = [&](const char* s) {
+    for (; *s; ++s)
+      if (!in_font(*s)) return false;
+    return true;
+  };
+  for (int i = 0; i < options.control_count; ++i) {
+    CHECK(std::strlen(options.controls[i].buttons) <= 16);
+    CHECK(std::strlen(options.controls[i].action) <= 28);
+    CHECK(all_in_font(options.controls[i].buttons));
+    CHECK(all_in_font(options.controls[i].action));
+  }
+  CHECK(text_width(options.help_hint) <= 276);
+  CHECK(all_in_font(options.help_hint));
+}
+
 void test_miyoo_placement() {
   miyoo::Placement p = miyoo::place(750, 560);  // v4
   CHECK(p.scale == 2 && p.x == 55 && p.y == 40 && p.w == 640 && p.h == 480);
@@ -618,6 +693,8 @@ int main() {
   test_miyoo_menu_tap_exits_combo_does_not();
   test_miyoo_r1_toggles_sound();
   test_miyoo_drives_game();
+  test_miyoo_pause_menu_and_help();
+  test_miyoo_help_controls();
   test_miyoo_placement();
   test_miyoo_pack();
   test_miyoo_draw_frame();

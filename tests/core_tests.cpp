@@ -324,6 +324,116 @@ void test_streak_counts_and_breaks() {
   CHECK(g.best_streak() == 1);
 }
 
+// One press: the action down for a tick, then released.
+void tap(Game& g, uint16_t action) {
+  g.tick(action);
+  g.tick(0);
+}
+
+void test_pause_menu() {
+  Game g = started_game();
+  tap(g, kStart);
+  CHECK(g.state() == GameState::Paused);
+  CHECK(g.pause_item() == PauseItem::Resume);
+  tap(g, kStart);  // RESUME is selected, so Start pauses and resumes as before
+  CHECK(g.state() == GameState::Playing);
+
+  tap(g, kPause);
+  g.tick(kDown);
+  CHECK(g.sounds() & kSoundSelect);
+  g.tick(0);
+  CHECK(g.pause_item() == PauseItem::Help);
+  tap(g, kDown);
+  CHECK(g.pause_item() == PauseItem::Quit);
+  tap(g, kDown);  // wraps around
+  CHECK(g.pause_item() == PauseItem::Resume);
+  tap(g, kUp);
+  CHECK(g.pause_item() == PauseItem::Quit);
+  tap(g, kPause);  // Pause resumes whatever is selected
+  CHECK(g.state() == GameState::Playing);
+
+  tap(g, kPause);
+  CHECK(g.pause_item() == PauseItem::Resume);  // the cursor starts over
+  const ActivePiece before = g.piece();
+  tap(g, kRotateCW);  // A confirms too, without rotating the piece
+  CHECK(g.state() == GameState::Playing);
+  CHECK(g.piece().rot == before.rot);
+}
+
+// QUIT counts like a game over for the records, then goes straight to the title.
+void test_quit_keeps_records() {
+  MemoryStorage storage(0);
+  Game g(7, &storage);
+  tap(g, kStart);
+  tap(g, kHardDrop);
+  const uint32_t score = g.score();
+  CHECK(score > 0);
+  const uint32_t events = g.event_count();
+  tap(g, kPause);
+  tap(g, kUp);
+  CHECK(g.pause_item() == PauseItem::Quit);
+  tap(g, kStart);
+  CHECK(g.state() == GameState::Title);
+  CHECK(!g.has_piece());
+  CHECK(g.event_count() == events);  // no game-over line from the oracle
+  CHECK(storage.saves_ == 1);
+  CHECK(storage.records_[static_cast<int>(GameMode::Mellow)].score == score);
+  CHECK(g.hi_score() == score);
+  CHECK(g.mode() == GameMode::Mellow);
+
+  tap(g, kStart);  // a new game in the same mode
+  CHECK(g.state() == GameState::Playing);
+  CHECK(g.score() == 0);
+}
+
+void test_help_from_title() {
+  Game g(3);
+  for (int i = 0; i < 4; ++i) tap(g, kDown);
+  CHECK(g.title_slot() == kTitleHelpSlot);
+  CHECK(g.mode() == GameMode::NoMercy);
+  tap(g, kStart);
+  CHECK(g.help_open());
+  CHECK(g.state() == GameState::Title);
+  CHECK(g.help_page() == HelpPage::Controls);
+  g.tick(kRight);
+  CHECK(g.sounds() & kSoundSelect);
+  g.tick(0);
+  CHECK(g.help_page() == HelpPage::Modes);
+  tap(g, kRight);  // wraps around
+  CHECK(g.help_page() == HelpPage::Controls);
+  tap(g, kLeft);
+  CHECK(g.help_page() == HelpPage::Modes);
+  tap(g, kUp);  // the title's list doesn't move under the help screen
+  CHECK(g.title_slot() == kTitleHelpSlot);
+  tap(g, kStart);  // closes help; doesn't start a game
+  CHECK(!g.help_open());
+  CHECK(g.state() == GameState::Title);
+  tap(g, kDown);
+  CHECK(g.mode() == GameMode::ZeroEffort);
+}
+
+void test_help_from_pause() {
+  Game g = started_game();
+  tap(g, kPause);
+  tap(g, kDown);
+  tap(g, kStart);
+  CHECK(g.help_open());
+  CHECK(g.state() == GameState::Paused);
+  CHECK(g.help_page() == HelpPage::Controls);
+  const int y = g.piece().y;
+  for (int i = 0; i < 200; ++i) g.tick(0);
+  CHECK(g.piece().y == y);  // still paused underneath
+  tap(g, kPause);  // closes help, back on the pause menu
+  CHECK(!g.help_open());
+  CHECK(g.state() == GameState::Paused);
+  CHECK(g.pause_item() == PauseItem::Help);
+  tap(g, kRotateCW);
+  CHECK(g.help_open());
+  tap(g, kRotateCCW);  // B closes it too
+  CHECK(!g.help_open());
+  CHECK(g.state() == GameState::Paused);
+}
+
 void test_hi_score_storage() {
   MemoryStorage high(1000000);
   Game a(7, &high);
@@ -374,10 +484,16 @@ void test_modes() {
 
   Game g(3);
   CHECK(g.mode() == GameMode::Mellow);
+  CHECK(g.title_slot() == 1);
   g.tick(kUp);
+  CHECK(g.sounds() & kSoundSelect);
   g.tick(0);
   CHECK(g.mode() == GameMode::ZeroEffort);
-  g.tick(kUp);  // wraps around
+  g.tick(kUp);  // wraps around to HELP, below the modes
+  g.tick(0);
+  CHECK(g.title_slot() == kTitleHelpSlot);
+  CHECK(g.mode() == GameMode::ZeroEffort);  // HELP isn't a mode
+  g.tick(kUp);
   g.tick(0);
   CHECK(g.mode() == GameMode::NoMercy);
   g.tick(kUp);
@@ -385,6 +501,9 @@ void test_modes() {
   CHECK(g.mode() == GameMode::Zenless);
   g.tick(kDown);
   g.tick(0);
+  g.tick(kDown);
+  g.tick(0);
+  CHECK(g.title_slot() == kTitleHelpSlot);
   g.tick(kDown);
   g.tick(0);
   CHECK(g.mode() == GameMode::ZeroEffort);
@@ -756,10 +875,10 @@ void test_no_mercy_game() {
     for (int mercy = 0; mercy < 2; ++mercy) {
       Game g(seed);
       if (mercy) {
-        g.tick(kUp);  // ZERO EFFORT
-        g.tick(0);
-        g.tick(kUp);  // wraps to NO MERCY
-        g.tick(0);
+        for (int i = 0; i < 3; ++i) {  // MELLOW -> RUSH -> ZENLESS -> NO MERCY
+          g.tick(kDown);
+          g.tick(0);
+        }
         CHECK(g.mode() == GameMode::NoMercy);
       }
       tools::GreedyBot bot;
@@ -797,6 +916,10 @@ int main() {
   test_hard_drop();
   test_das();
   test_pause();
+  test_pause_menu();
+  test_quit_keeps_records();
+  test_help_from_title();
+  test_help_from_pause();
   test_reckless_top_out();
   test_bot_clears_lines();
   test_streak_multiplier();

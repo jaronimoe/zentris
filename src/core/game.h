@@ -53,8 +53,16 @@ enum SoundFlag : uint16_t {
   kSoundClear = 1 << 4,          // clear_count() rows are going
   kSoundGap = 1 << 5,            // the piece left a new hole
   kSoundStreakBroken = 1 << 6,   // ... and that broke a streak with a multiplier
-  kSoundSelect = 1 << 7,         // the title's mode changed
+  kSoundSelect = 1 << 7,         // a menu's cursor or the help page changed
 };
+
+// The pause menu, top to bottom. The cursor starts on RESUME each time the game pauses.
+enum class PauseItem : uint8_t { Resume, Help, Quit };
+constexpr int kPauseItemCount = 3;
+
+// The help screen's pages, flipped with left/right.
+enum class HelpPage : uint8_t { Controls, Modes };
+constexpr int kHelpPageCount = 2;
 
 struct ActivePiece {
   PieceType type;
@@ -74,6 +82,9 @@ int lines_per_level(GameMode mode);
 const char* mode_name(GameMode mode);
 // The modes in the order the title lists them, easiest first, hardest last.
 GameMode title_mode(int slot);
+// The title's list: the modes in slots 0..kModeCount-1, then HELP.
+constexpr int kTitleHelpSlot = kModeCount;
+constexpr int kTitleSlotCount = kModeCount + 1;
 
 enum RecordFlag : uint8_t {
   kRecordScore = 1 << 0,
@@ -103,6 +114,15 @@ class Game {
   uint32_t frame() const { return frame_; }
 
   GameMode mode() const { return mode_; }
+  // The title's cursor (see kTitleHelpSlot). On HELP, mode() stays the last mode picked.
+  int title_slot() const { return title_slot_; }
+  // The pause menu's cursor.
+  PauseItem pause_item() const { return pause_item_; }
+  // The help screen shows over the title or the pause menu (state() stays Title or Paused)
+  // until it is closed again.
+  bool help_open() const { return help_open_; }
+  HelpPage help_page() const { return help_page_; }
+
   uint32_t score() const { return score_; }
   // Best score for the current mode, including the game in progress.
   uint32_t hi_score() const;
@@ -140,6 +160,11 @@ class Game {
   void spawn();
   void lock_piece();
   void game_over();
+  void quit_to_title();
+  void save_records();
+  void tick_title(uint16_t pressed);
+  void tick_paused(uint16_t pressed);
+  void tick_help(uint16_t pressed);
   void tick_playing(uint16_t held, uint16_t pressed);
   void tick_falling(uint16_t held, uint16_t pressed);
   int das_step(uint16_t held);
@@ -177,6 +202,11 @@ class Game {
   int clear_count_ = 0;
 
   GameMode mode_ = GameMode::Mellow;
+  int title_slot_ = 1;  // MELLOW
+  PauseItem pause_item_ = PauseItem::Resume;
+  bool help_open_ = false;
+  HelpPage help_page_ = HelpPage::Controls;
+
   uint32_t score_ = 0;
   Records records_[kModeCount];
   uint8_t new_records_ = 0;

@@ -137,7 +137,7 @@ if(ZENTRIS_BUILD_TOOLS)
   target_compile_options(zentris_tests PRIVATE -Wall -Wextra)
 
   add_executable(zentris_shot tools/screenshot.cpp)
-  target_link_libraries(zentris_shot PRIVATE zentris_bot)
+  target_link_libraries(zentris_shot PRIVATE zentris_bot zentris_miyoo_logic)
 
   add_executable(zentris_platform_tests tests/platform_tests.cpp)
   target_link_libraries(zentris_platform_tests PRIVATE zentris_bot zentris_platform_common

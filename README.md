@@ -21,6 +21,7 @@ gets no new features; tag `birch-final` marks its last maintained version.
 | — | ZERO EFFORT mode: pieces spawn lined up, every clear is a 4-line clear | done |
 | — | NO MERCY mode: the oracle deals the worst piece, tucks and spins considered | done |
 | — | Browser player with on-screen touch controls, published to GitHub Pages | done |
+| — | Pause menu (resume / help / quit) and a help screen with each platform's controls and the modes | done |
 | 4 | Pico 2 W port: a game on the birch console, stick and buttons, records in flash | frozen at tag `birch-final` — never run on hardware |
 | 5 | Touch on the device's menus | dropped with the birch port |
 | 6 | Content for the NEXT window (a micro game or animated pixels) | idea pending |
@@ -128,27 +129,39 @@ clears, gaps, game over and the control sounds):
 
 ## Simulator controls
 
-| Keyboard         | Miyoo Mini       | Action                       |
-|------------------|------------------|------------------------------|
-| ← → / A D        | D-pad left/right | move (hold to auto-repeat)   |
-| ↓ / S            | D-pad down       | soft drop                    |
-| Space            | X, D-pad up      | hard drop                    |
-| X / K            | A                | rotate clockwise             |
-| Z / J            | B, Y             | rotate counter-clockwise     |
-| Enter            | START            | start / pause                |
-| P                | SELECT           | pause                        |
-| H                | —                | toggle oracle target (debug) |
-| M                | R1               | sound on / off               |
-| Esc              | —                | quit simulator               |
+| Keyboard  | Miyoo Mini       | Action                            |
+|-----------|------------------|-----------------------------------|
+| ← → / A D | D-pad left/right | move (hold to auto-repeat)        |
+| ↓ / S     | D-pad down       | soft drop                         |
+| Space     | X, D-pad up      | hard drop                         |
+| X / K     | A                | rotate clockwise                  |
+| Z / J     | B, Y             | rotate counter-clockwise          |
+| Enter     | START            | start / pause; choose in menus    |
+| P         | SELECT           | pause; resume from the pause menu |
+| H         | —                | toggle oracle target (debug)      |
+| M         | R1               | sound on / off                    |
+| Esc       | —                | quit simulator                    |
+
+In menus, up/down picks and Enter (or X / K, the Miyoo Mini's START or A) chooses.
 
 `--scale N` sets the window scale (default 3).
 
+## Menus and help
+
+- The title lists the modes and, below them, HELP.
+- Pausing opens a menu: RESUME, HELP and QUIT. The cursor starts on RESUME, so START, START
+  still pauses and resumes; the pause button resumes from any item. QUIT ends the run and goes
+  back to the title. The records it beat still count, as at a game over.
+- The help screen has two pages, flipped with left/right: CONTROLS (the buttons of the
+  platform it runs on) and GAME MODES. START, the counter-clockwise rotate button or pause
+  closes it, back to the title or the pause menu.
+
 ## Rules (current)
 
-- Five modes, picked on the title screen with up/down, easiest first: ZERO EFFORT
-  (see above, a level every 10 lines), MELLOW (a level every 10 lines, classic NES pace),
-  RUSH (every 4 lines), ZENLESS (every line) and NO MERCY (see above, a level every 10
-  lines). MELLOW is selected when the game starts.
+- Five modes, picked on the title screen with up/down (HELP sits below them), easiest
+  first: ZERO EFFORT (see above, a level every 10 lines), MELLOW (a level every 10 lines,
+  classic NES pace), RUSH (every 4 lines), ZENLESS (every line) and NO MERCY (see above, a
+  level every 10 lines). MELLOW is selected when the game starts.
 - NES-style gravity curve: 48 frames per row at level 0 down to 1 at level 29.
 - Scoring: 40 / 100 / 300 / 1200 × (level + 1) × streak multiplier, +1 per soft-dropped row,
   +2 per hard-dropped row.
@@ -227,8 +240,8 @@ The app folder ends up in `build-miyoo/sdcard/App/Zentris`.
 | A               | rotate clockwise                                           |
 | B, Y            | rotate counter-clockwise                                   |
 | X               | hard drop                                                  |
-| START           | start / pause                                              |
-| SELECT          | pause                                                      |
+| START           | start / pause; choose in menus (A too)                     |
+| SELECT          | pause; resume from the pause menu                          |
 | R1              | sound on / off                                             |
 | MENU            | tap on its own: back to Onion (MENU combos stay Onion's)   |
 

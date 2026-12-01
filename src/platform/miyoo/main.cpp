@@ -304,6 +304,7 @@ int main(int argc, char** argv) {
   zentris::MysteryNextWindow next;
   zentris::OracleSpeech speech;
   zentris::RenderOptions options;
+  zentris::miyoo::set_help_controls(options);
   zentris::miyoo::MiyooInput input;
   zentris::Soundtrack music(sound_on ? speaker.rate() : zentris::Soundtrack::kSampleRate);
   zentris::GameSound sound(music);
